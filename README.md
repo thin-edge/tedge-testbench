@@ -130,6 +130,32 @@ This tests the image, the bundle and the bootloader, but not the update through 
 
 With thin-edge.io, `rollback` takes at least 5 to 10 minutes, because the images retry their health check that long.
 
+### Updates from Cumulocity
+
+With `--cloud`, the update takes the same way as in production, for images with thin-edge.io and with
+tiny-edge. This tests the agents too:
+
+1. `ab-lab` uploads the bundle to your tenant.
+2. It registers the device and connects it.
+3. It creates a firmware operation and waits until the agent reports the end of it.
+4. It checks the active slot, the version that Cumulocity shows, and that the slot stays after a restart.
+
+```sh
+set-session        # go-c8y-cli, or set C8Y_HOST, C8Y_USER and C8Y_PASSWORD
+bin/ab-lab test --cloud --image FILE --bundle FILE update
+```
+
+- The tenant needs the Cumulocity certificate authority, and your user the rights to register devices,
+  create operations and upload files.
+- The device stays in your tenant, thin-edge.io as `ab-lab-SERIAL` and tiny-edge under its own id. The
+  uploaded bundle is deleted at the end.
+- Firmware operations that an interrupted test left open are set to failed first. Other operations are
+  not touched.
+- `--no-upload` saves the upload: the device gets the address of your computer instead.
+- tiny-edge refuses the version that it already runs, so image and bundle need different versions.
+  `ab-lab` reads the version from RAUC bundles. For others, set `--bundle-version`.
+- Only the scenario `update` works with `--cloud` so far.
+
 ### Images and bundles
 
 `--image` and `--bundle` take a local file or a GitHub source:
