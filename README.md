@@ -1,0 +1,164 @@
+# pi-ab-lab
+
+Tests A/B updates on a real Raspberry Pi 5, without a power relay and without touching the SD card.
+
+One command flashes a clean image over the network, installs an update bundle through thin-edge.io
+and checks that the device ends up in the right slot.
+It works with the RAUC, Mender and Rugix images of
+[meta-tedge](https://github.com/thin-edge/meta-tedge) and
+[tedge-rugix-image](https://github.com/thin-edge/tedge-rugix-image).
+
+> **Status:** the rescue system and the flashing are tested in an emulator.
+> Nothing has run on a real Raspberry Pi 5 yet. See [What to check first](#what-to-check-first).
+
+## How it works
+
+1. The bootloader of the Pi always tries the network first, then the SD card.
+2. `ab-lab` runs a TFTP server. Normally it answers "file not found", so the Pi goes on to the SD card.
+3. To flash, `ab-lab` offers a rescue system and restarts the Pi over SSH.
+4. The rescue system runs from memory. It compares the SD card with the image, writes only the parts
+   that differ, reads them back and reports to `ab-lab`.
+5. `ab-lab` withdraws the rescue system before the Pi restarts, so the Pi starts the fresh image.
+
+The rescue system is the Raspberry Pi kernel and one static program ([cmd/rescue-init](cmd/rescue-init/main.go)).
+There is no dnsmasq: your router keeps doing DHCP, and the bootloader setting `TFTP_IP` tells the Pi
+where to find `ab-lab`.
+
+## Set up the computer
+
+The computer and the Pi must be on the same network, the Pi by cable.
+You need Go and [just](https://just.systems).
+
+```sh
+just build
+```
+
+The bootloader only uses port 69. On macOS this works as a normal user, but allow incoming
+connections if the firewall asks. On Linux, run this after every build:
+
+```sh
+sudo setcap cap_net_bind_service=+ep bin/ab-lab
+```
+
+To download pull request and branch builds, log in with `gh auth login` or set `GH_TOKEN`.
+Releases of public repositories need no login.
+
+## Set up the Raspberry Pi (once)
+
+Give the computer and the Pi fixed addresses in your router. Then start the Pi with
+Raspberry Pi OS and run:
+
+```sh
+sudo rpi-eeprom-update -a && sudo reboot
+```
+
+After the restart, open the bootloader settings with `sudo -E rpi-eeprom-config --edit` and set:
+
+```ini
+# Network first, then SD card, then start over
+BOOT_ORDER=0xf12
+# Address of the computer that runs ab-lab
+TFTP_IP=192.168.1.10
+# Reset if loading the system hangs
+BOOT_WATCHDOG_TIMEOUT=120
+```
+
+Restart once more and note the serial number:
+
+```sh
+tr -d '\0' </proc/device-tree/serial-number; echo
+```
+
+`ab-lab` needs to log in with an SSH key, as root or as a user with password-free sudo.
+The first login goes to Raspberry Pi OS, all later ones go to the image under test:
+
+- meta-tedge images accept root without a password.
+- tedge-rugix-image releases accept the SSH keys of the thin-edge.io maintainers on GitHub.
+
+## Run the tests
+
+```sh
+bin/ab-lab test \
+    --serial 0123456789abcdef --device root@192.168.1.50 \
+    --variant tedge-raspios-arm64-tryboot \
+    --image thin-edge/tedge-rugix-image@release \
+    --bundle thin-edge/tedge-rugix-image@pr:45
+```
+
+This updates from the latest release to the build of pull request 45. The exit code is 0 if all
+scenarios pass. For the first flash from Raspberry Pi OS, use
+`bin/ab-lab flash --device pi@192.168.1.50` with the same image.
+
+| Scenario | What happens | Passes if |
+| --- | --- | --- |
+| `update` | Installs the bundle, then restarts once more | The other slot is active, also after the extra restart |
+| `rollback` | Sets a cloud address that does not exist, then installs the bundle | The new slot was started, its health check failed, and the old slot is active again |
+
+`rollback` takes at least 5 to 10 minutes, because the images retry their health check that long.
+
+### Images and bundles
+
+`--image` and `--bundle` take a local file or a GitHub source:
+
+| Source | Takes |
+| --- | --- |
+| `OWNER/REPO@release` | the latest release |
+| `OWNER/REPO@release:TAG` | a certain release |
+| `OWNER/REPO@pr:NUMBER` | the build of the newest commit of a pull request |
+| `OWNER/REPO@branch:NAME` | the newest build of a branch |
+| `OWNER/REPO@run:ID` | a certain workflow run |
+
+`--variant` chooses the file. For a Raspberry Pi 5:
+
+| Repository | Variant |
+| --- | --- |
+| tedge-rugix-image | `tedge-raspios-arm64-tryboot` |
+| meta-tedge | `core-image-tedge-rugix_raspberrypi-armv8`, `core-image-tedge-rauc_raspberrypi-armv8` or `core-image-tedge-mender_raspberrypi-armv8` |
+
+- meta-tedge has no release with images, so use `@branch:scarthgap` or `@pr:NUMBER`.
+  Its pull requests are only built after a maintainer comments `/test`.
+- RAUC checks signatures. meta-tedge signs pull request builds with the development key and can sign
+  branch builds with the release key. Take image and bundle from the same pull request, otherwise the
+  device may refuse the bundle.
+- A pull request build is somebody else's code running as root in your network. Look at the
+  change before you test a pull request from a fork.
+
+`bin/ab-lab fetch` only downloads and prints the paths.
+
+## When the Pi hangs
+
+- **The Pi restarts by itself:** nothing to do. It asks `ab-lab` first at every start, so the next
+  flash works even if the SD card is broken.
+- **The Pi is on but doesn't answer:** run `ab-lab flash --no-reboot ...` and unplug the Pi for a moment.
+
+The first case needs a hardware watchdog in the image. The Raspberry Pi OS images of
+tedge-rugix-image turn it on (`RuntimeWatchdogSec=1m`). The meta-tedge images don't, so there a
+hanging update needs a hand on the plug.
+
+## Safety
+
+- `ab-lab` compares the serial number over SSH before it restarts a device, and the rescue system
+  gets a job only for that serial number.
+- The image and bundle are served without a password while `ab-lab` runs. Use a network you trust.
+
+## What to check first
+
+These points could not be checked without a Raspberry Pi 5:
+
+1. **The bootloader moves on quickly after "file not found".** If every start takes 30 seconds or
+   more longer than before, it waits for a timeout instead.
+2. **Rugix updates still switch slots.** Rugix starts the new slot with a one-time flag (tryboot).
+   Trying the network first must not use up that flag. If it does, `update` fails with "Partition swap
+   did not occur". Then set `BOOT_ORDER=0xf21` (SD card first), and ab-lab has to request the
+   network start for one restart with `vcmailbox 0x0003808b 4 4 0xf12`, which it can't do yet.
+3. **The RAUC and Mender images start on a Raspberry Pi 5.** They use U-Boot, and the
+   documentation of meta-tedge only names the Raspberry Pi 3 and 4.
+
+Start with `flash` and the Rugix image, then run `test`.
+
+## Development
+
+```sh
+just test            # unit tests
+just test-emulator   # flashes an emulated SD card, about a minute, Linux with QEMU only
+```

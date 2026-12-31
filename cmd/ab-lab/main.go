@@ -1,0 +1,302 @@
+// Command ab-lab flashes a Raspberry Pi 5 over the network and tests A/B updates on it.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"time"
+
+	"pi-ab-lab/internal/abtest"
+	"pi-ab-lab/internal/device"
+	"pi-ab-lab/internal/image"
+	"pi-ab-lab/internal/rescue"
+	"pi-ab-lab/internal/server"
+	"pi-ab-lab/internal/source"
+)
+
+const usage = `Usage:
+  ab-lab build --init FILE [--boot-dir DIR]
+      Put the rescue system together.
+  ab-lab flash --image SOURCE --serial SERIAL --device root@HOST [options]
+      Write the image to the SD card and wait for the device to boot from it.
+  ab-lab test --image SOURCE --bundle SOURCE --serial SERIAL --device root@HOST [options] [SCENARIO...]
+      Flash the image before each scenario, then run it. Scenarios: update, rollback.
+      Default: all.
+  ab-lab fetch --image SOURCE --bundle SOURCE --variant NAME
+      Only download, and print the paths.
+
+SOURCE is a local file or one of these, together with --variant:
+  OWNER/REPO@release        latest release
+  OWNER/REPO@release:TAG    a certain release
+  OWNER/REPO@pr:NUMBER      build of the newest commit of a pull request
+  OWNER/REPO@branch:NAME    newest build of a branch
+  OWNER/REPO@run:ID         a certain workflow run
+
+Run "ab-lab COMMAND --help" for the options.
+`
+
+func main() {
+	log.SetFlags(log.Ltime)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	// A second Ctrl-C ends the program at once, for example while it unpacks an image.
+	context.AfterFunc(ctx, stop)
+	if err := run(ctx, os.Args[1:]); err != nil {
+		log.Fatalf("error: %v", err)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("no command\n\n" + usage)
+	}
+	command, args := args[0], args[1:]
+	flags := flag.NewFlagSet(command, flag.ExitOnError)
+	bootDir := flags.String("boot-dir", "build/boot", "directory with the rescue system")
+	if command == "build" {
+		init := flags.String("init", "", "static arm64 program that becomes /init")
+		flags.Parse(args)
+		return rescue.Build(*bootDir, *init)
+	}
+	if command != "flash" && command != "test" && command != "fetch" {
+		return fmt.Errorf("unknown command %q\n\n%s", command, usage)
+	}
+
+	l := &lab{bootDir: *bootDir}
+	flags.StringVar(&l.imageFile, "image", "", "SD card image: a file (.bz2, .gz, .xz, .img, .wic, .sdimg) or a GitHub source")
+	flags.StringVar(&l.variant, "variant", "", "which file to take from GitHub, for example tedge-raspios-arm64-tryboot")
+	flags.StringVar(&l.downloadDir, "download-dir", "build/downloads", "directory for files from GitHub")
+	flags.StringVar(&l.serial, "serial", "", "serial number of the device, from /proc/device-tree/serial-number")
+	flags.StringVar(&l.target, "device", "", "SSH target of the device, for example root@192.168.1.50")
+	flags.StringVar(&l.hostIP, "host-ip", "", "address of this computer as set in TFTP_IP (default: found automatically)")
+	flags.StringVar(&l.disk, "disk", "/dev/mmcblk0", "disk to write on the device")
+	flags.StringVar(&l.cacheDir, "cache-dir", "build/images", "directory for unpacked images")
+	flags.IntVar(&l.httpPort, "http-port", 8069, "port for the image and the bundle")
+	flags.IntVar(&l.tftpPort, "tftp-port", 69, "port for the bootloader, a Raspberry Pi always uses 69")
+	flags.BoolVar(&l.noReboot, "no-reboot", false, "don't restart the device over SSH, someone switches it on by hand")
+	flags.DurationVar(&l.flashTimeout, "flash-timeout", 20*time.Minute, "time limit for flashing, including the first boot")
+	bundle := ""
+	testTimeout := 30 * time.Minute
+	if command != "flash" {
+		flags.StringVar(&bundle, "bundle", "", "update bundle: a file (.raucb, .mender or .rugixb) or a GitHub source")
+	}
+	if command == "test" {
+		flags.DurationVar(&testTimeout, "test-timeout", testTimeout, "time limit for each scenario")
+	}
+	flags.Parse(args)
+	l.bootDir = *bootDir
+	if command == "fetch" {
+		return l.fetch(ctx, bundle)
+	}
+	if err := l.check(); err != nil {
+		return err
+	}
+	if command == "flash" {
+		if flags.NArg() > 0 {
+			return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+		}
+		return l.serve(ctx, l.flash)
+	}
+	if bundle == "" {
+		return errors.New("--bundle is required")
+	}
+	names := flags.Args()
+	if len(names) == 0 {
+		names = []string{"update", "rollback"}
+	}
+	for _, name := range names {
+		if abtest.Scenarios[name] == nil {
+			return fmt.Errorf("unknown scenario %q", name)
+		}
+	}
+	var err error
+	if bundle, err = l.resolve(ctx, bundle, source.Bundle); err != nil {
+		return fmt.Errorf("--bundle: %w", err)
+	}
+	return l.serve(ctx, func(ctx context.Context) error {
+		return l.test(ctx, bundle, names, testTimeout)
+	})
+}
+
+type lab struct {
+	variant, downloadDir                                       string
+	bootDir, imageFile, serial, target, hostIP, disk, cacheDir string
+	httpPort, tftpPort                                         int
+	noReboot                                                   bool
+	flashTimeout                                               time.Duration
+
+	image  *image.Image
+	server *server.Server
+	device *device.Device
+}
+
+// resolve returns a local path for a file name or a GitHub source.
+func (l *lab) resolve(ctx context.Context, text string, kind source.Kind) (string, error) {
+	ref, ok, err := source.ParseRef(text)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		_, err := os.Stat(text)
+		return text, err
+	}
+	return source.NewGitHub(l.downloadDir).Fetch(ctx, ref, kind, l.variant)
+}
+
+func (l *lab) fetch(ctx context.Context, bundle string) error {
+	if l.imageFile == "" && bundle == "" {
+		return errors.New("--image or --bundle is required")
+	}
+	for _, item := range []struct {
+		text string
+		kind source.Kind
+	}{{l.imageFile, source.Image}, {bundle, source.Bundle}} {
+		if item.text == "" {
+			continue
+		}
+		path, err := l.resolve(ctx, item.text, item.kind)
+		if err != nil {
+			return err
+		}
+		fmt.Println(path)
+	}
+	return nil
+}
+
+func (l *lab) check() error {
+	if l.imageFile == "" || l.serial == "" || l.target == "" {
+		return errors.New("--image, --serial and --device are required")
+	}
+	if _, err := os.Stat(l.bootDir + "/rescue.cpio.gz"); err != nil {
+		return fmt.Errorf("the rescue system is missing, run \"just build\" first: %w", err)
+	}
+	l.device = device.New(l.target)
+	if l.hostIP == "" {
+		ip, err := localAddress(l.target)
+		if err != nil {
+			return fmt.Errorf("find the address of this computer, or set --host-ip: %w", err)
+		}
+		l.hostIP = ip
+	}
+	return nil
+}
+
+// serve keeps the servers running while work runs, so that the bootloader gets a quick answer at
+// every restart of the device.
+func (l *lab) serve(ctx context.Context, work func(context.Context) error) error {
+	web, err := net.Listen("tcp", fmt.Sprintf(":%d", l.httpPort))
+	if err != nil {
+		return err
+	}
+	boot, err := net.ListenPacket("udp4", fmt.Sprintf(":%d", l.tftpPort))
+	if err != nil {
+		return fmt.Errorf("%w (on Linux, ports below 1024 need extra rights, see README.md)", err)
+	}
+	l.server = server.New(l.serial, l.bootDir, fmt.Sprintf("http://%s:%d", l.hostIP, l.httpPort))
+
+	if l.imageFile, err = l.resolve(ctx, l.imageFile, source.Image); err != nil {
+		return fmt.Errorf("--image: %w", err)
+	}
+	log.Printf("image: unpacking %s, this takes some minutes the first time", l.imageFile)
+	if l.image, err = image.Prepare(l.imageFile, l.cacheDir); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	go func() {
+		if err := l.server.Run(ctx, web, boot); err != nil {
+			cancel(fmt.Errorf("server stopped: %w", err))
+		}
+	}()
+	if err := work(ctx); err != nil {
+		return errors.Join(err, context.Cause(ctx))
+	}
+	return nil
+}
+
+func (l *lab) flash(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, l.flashTimeout)
+	defer cancel()
+
+	result := l.server.Arm(l.image.Job(l.disk), l.image.Raw)
+	defer l.server.Disarm()
+	if l.noReboot {
+		log.Printf("flash: waiting, switch the device off and on now")
+	} else {
+		serial, err := l.device.Serial(ctx)
+		if err != nil {
+			return fmt.Errorf("%w\nIf the device doesn't answer any more, use --no-reboot and switch it off and on", err)
+		}
+		if !strings.EqualFold(serial, l.serial) {
+			return fmt.Errorf("%s has serial %s, not %s: nothing was changed", l.target, serial, l.serial)
+		}
+		log.Printf("flash: restarting %s into the rescue system", l.target)
+		if err := l.device.Reboot(ctx); err != nil {
+			return err
+		}
+	}
+	select {
+	case r := <-result:
+		if r.Error != "" {
+			return errors.New("flash: " + r.Error)
+		}
+	case <-ctx.Done():
+		return fmt.Errorf("flash: the rescue system did not finish: %w", ctx.Err())
+	}
+
+	log.Printf("flash: waiting for the new system")
+	state, err := l.device.WaitForBoot(ctx, "", 5*time.Second)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(state.Serial, l.serial) {
+		return fmt.Errorf("%s is another device now (serial %s), give the device under test a fixed address", l.target, state.Serial)
+	}
+	log.Printf("flash: device runs the new system from slot %s", state.Slot)
+	return nil
+}
+
+func (l *lab) test(ctx context.Context, bundle string, names []string, timeout time.Duration) error {
+	t := abtest.Test{Device: l.device, BundleURL: l.server.ServeBundle(bundle), Poll: 5 * time.Second}
+	var failed []string
+	for _, name := range names {
+		log.Printf("test: === %s", name)
+		// Without a clean device the other scenarios can't give a meaningful result.
+		if err := l.flash(ctx); err != nil {
+			return err
+		}
+		testCtx, cancel := context.WithTimeout(ctx, timeout)
+		err := abtest.Scenarios[name](t, testCtx)
+		cancel()
+		if err != nil {
+			log.Printf("test: FAIL %s: %v", name, err)
+			failed = append(failed, name)
+			continue
+		}
+		log.Printf("test: PASS %s", name)
+	}
+	if len(failed) > 0 {
+		slices.Sort(failed)
+		return fmt.Errorf("failed scenarios: %s", strings.Join(failed, ", "))
+	}
+	return nil
+}
+
+// localAddress returns the address this computer uses to reach the SSH target.
+func localAddress(target string) (string, error) {
+	host := target[strings.LastIndex(target, "@")+1:]
+	conn, err := net.Dial("udp4", net.JoinHostPort(host, "9"))
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	return conn.LocalAddr().(*net.UDPAddr).IP.String(), nil
+}
