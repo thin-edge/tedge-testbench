@@ -74,7 +74,7 @@ esac
 EOF
 chmod +x "$WORK/bin/ssh"
 
-PATH="$WORK/bin:$PATH" bin/ab-lab setup --yes --image "$WORK/image.img.gz" --device pi@localhost --device-file "$WORK/device.json" \
+HOME="$WORK" PATH="$WORK/bin:$PATH" bin/ab-lab setup --yes --image "$WORK/image.img.gz" --device pi@localhost --device-file "$WORK/device.json" \
     --host-ip 10.0.2.2 --http-port "$HTTP" --tftp-port "$TFTP" --cache-dir "$WORK/cache" --flash-timeout 65s &
 HOST_PID=$!
 

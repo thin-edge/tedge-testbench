@@ -123,6 +123,7 @@ func (l *lab) setup(ctx context.Context, imageUser string, yes bool) error {
 	} else {
 		l.device = device.New(s.Device)
 		l.target = l.device.Target
+		l.oldNames = []string{device.Host(old.Target)}
 		err := l.serve(ctx, func(ctx context.Context) error {
 			return l.flashAfter(ctx, func(ctx context.Context) error {
 				log.Printf("setup: storing the bootloader settings and restarting %s", old.Target)

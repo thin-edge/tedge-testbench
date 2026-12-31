@@ -24,8 +24,8 @@ type Device struct {
 	SSH []string
 }
 
-// New returns a device. Without a user in the target, it logs in as root. Host keys are neither
-// checked nor stored, because flashing gives the device new ones.
+// New returns a device. Without a user in the target, it logs in as root. Its own logins
+// neither check nor store host keys, because flashing gives the device new ones.
 func New(target string) *Device {
 	if !strings.Contains(target, "@") {
 		target = "root@" + target

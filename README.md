@@ -67,8 +67,10 @@ SSH may ask for the password of the Pi twice. The user needs `sudo` without a pa
 - If the address of your computer changes, run `setup` again.
 - `--image-user NAME` sets the user for the new image, if it is not root.
 
-`ab-lab` logs in to the image under test without a password prompt. It ignores the SSH
-fingerprint and leaves your `known_hosts` file alone, because every flash gives the Pi a new one.
+`ab-lab` logs in to the image under test without a password prompt. Every flash gives
+the Pi a new SSH fingerprint, so `ab-lab` ignores it. It also removes the old one from your
+`known_hosts` file, for the addresses of the Pi, its host name and `HOSTNAME.local`. That way you can
+log in by hand without a warning. The previous file is kept as `known_hosts.old`.
 
 - meta-tedge images accept root without a password.
 - tedge-rugix-image releases accept the SSH keys of the thin-edge.io maintainers on GitHub.

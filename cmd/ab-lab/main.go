@@ -148,7 +148,9 @@ type lab struct {
 	bootDir, imageFile, serial, target, hostIP, disk, cacheDir string
 	httpPort, tftpPort                                         int
 	noReboot, noFlash                                          bool
-	flashTimeout                                               time.Duration
+	// oldNames are other names under which the device was known before.
+	oldNames     []string
+	flashTimeout time.Duration
 
 	image  *image.Image
 	server *server.Server
@@ -210,6 +212,27 @@ func (l *lab) check() error {
 		l.hostIP = ip
 	}
 	return nil
+}
+
+// forgetFingerprint removes the old SSH fingerprint, so that a login by hand gives no warning about
+// a changed one. A failure doesn't matter for the tests.
+func (l *lab) forgetFingerprint(ctx context.Context) {
+	names, err := l.device.Names(ctx)
+	if err != nil {
+		log.Printf("flash: can't read the host name, the old SSH fingerprint may be left: %v", err)
+		names = []string{device.Host(l.target)}
+	}
+	file, err := device.KnownHosts()
+	if err == nil {
+		var removed []string
+		removed, err = device.Forget(ctx, file, append(names, l.oldNames...))
+		if len(removed) > 0 {
+			log.Printf("flash: removed the old SSH fingerprint of %s from %s", strings.Join(removed, ", "), file)
+		}
+	}
+	if err != nil {
+		log.Printf("flash: can't remove the old SSH fingerprint: %v", err)
+	}
 }
 
 func (l *lab) checkRescue() error {
@@ -303,6 +326,7 @@ func (l *lab) flashAfter(ctx context.Context, restart func(context.Context) erro
 		return fmt.Errorf("%s is another device now (serial %s), give the device under test a fixed address", l.target, state.Serial)
 	}
 	log.Printf("flash: device runs the new system from slot %s", state.Slot)
+	l.forgetFingerprint(ctx)
 	return nil
 }
 
@@ -351,8 +375,7 @@ func (l *lab) test(ctx context.Context, bundle string, names []string, timeout t
 
 // localAddress returns the address this computer uses to reach the SSH target.
 func localAddress(target string) (string, error) {
-	host := target[strings.LastIndex(target, "@")+1:]
-	conn, err := net.Dial("udp4", net.JoinHostPort(host, "9"))
+	conn, err := net.Dial("udp4", net.JoinHostPort(device.Host(target), "9"))
 	if err != nil {
 		return "", err
 	}
