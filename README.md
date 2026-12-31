@@ -9,7 +9,8 @@ It works with the RAUC, Mender and Rugix images of
 [tedge-rugix-image](https://github.com/thin-edge/tedge-rugix-image).
 
 > **Status:** flashing works on a real Raspberry Pi and in an emulator.
-> `setup`, `update` and `rollback` have not run on a real one yet. See [What to check first](#what-to-check-first).
+> `update` passed on a Raspberry Pi 4 with the Rugix image. `setup` and `rollback` have only run in tests
+> without a real Raspberry Pi. See [What to check first](#what-to-check-first).
 
 ## How it works
 
@@ -165,14 +166,15 @@ hanging update needs a hand on the plug.
 
 ## What to check first
 
-These points could not be checked without a Raspberry Pi:
+These points have not been checked yet:
 
 1. **The bootloader moves on quickly after "file not found".** If every start takes 30 seconds or
    more longer than before, it waits for a timeout instead.
-2. **Rugix updates still switch slots.** Rugix starts the new slot with a one-time flag (tryboot).
-   Trying the network first must not use up that flag. If it does, `update` fails with "Partition swap
-   did not occur". Then set `BOOT_ORDER=0xf21` (SD card first), and ab-lab has to request the
-   network start for one restart with `vcmailbox 0x0003808b 4 4 0xf12`, which it can't do yet.
+2. **Rugix updates still switch slots on a Raspberry Pi 5.** On a Raspberry Pi 4 they do. Rugix starts
+   the new slot with a one-time flag (tryboot), and trying the network first must not use up that flag.
+   If it does, `update` fails with "Partition swap did not occur". Then set `BOOT_ORDER=0xf21`
+   (SD card first), and ab-lab has to request the network start for one restart with
+   `vcmailbox 0x0003808b 4 4 0xf12`, which it can't do yet.
 3. **The RAUC and Mender images start on a Raspberry Pi 5.** They use U-Boot, and the
    documentation of meta-tedge only names the Raspberry Pi 3 and 4.
 
