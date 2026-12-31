@@ -25,9 +25,12 @@ import (
 const usage = `Usage:
   ab-lab build --init FILE [--boot-dir DIR]
       Put the rescue system together.
-  ab-lab flash --image SOURCE --serial SERIAL --device ADDRESS [options]
+  ab-lab setup --device USER@ADDRESS [--image SOURCE] [options]
+      Prepare a Raspberry Pi once: change its bootloader settings, write the first image and
+      remember the device for the commands below.
+  ab-lab flash --image SOURCE [options]
       Write the image to the SD card and wait for the device to boot from it.
-  ab-lab test --image SOURCE --bundle SOURCE --serial SERIAL --device ADDRESS [options] [SCENARIO...]
+  ab-lab test --image SOURCE --bundle SOURCE [options] [SCENARIO...]
       Flash the image before each scenario, then run it. Scenarios: update, rollback.
       Default: all.
   ab-lab fetch --image SOURCE --bundle SOURCE --variant NAME
@@ -66,7 +69,7 @@ func run(ctx context.Context, args []string) error {
 		flags.Parse(args)
 		return rescue.Build(*bootDir, *init)
 	}
-	if command != "flash" && command != "test" && command != "fetch" {
+	if command != "setup" && command != "flash" && command != "test" && command != "fetch" {
 		return fmt.Errorf("unknown command %q\n\n%s", command, usage)
 	}
 
@@ -74,18 +77,25 @@ func run(ctx context.Context, args []string) error {
 	flags.StringVar(&l.imageFile, "image", "", "SD card image: a file (.bz2, .gz, .xz, .img, .wic, .sdimg) or a GitHub source")
 	flags.StringVar(&l.variant, "variant", "", "which file to take from GitHub, for example tedge-raspios-arm64-tryboot")
 	flags.StringVar(&l.downloadDir, "download-dir", "build/downloads", "directory for files from GitHub")
-	flags.StringVar(&l.serial, "serial", "", "serial number of the device, from /proc/device-tree/serial-number")
-	flags.StringVar(&l.target, "device", "", "address of the device, or USER@ADDRESS (default user: root)")
+	flags.StringVar(&l.serial, "serial", "", "serial number of the device (default: the one from setup)")
+	flags.StringVar(&l.target, "device", "", "address of the device, or USER@ADDRESS (default: the one from setup, default user: root)")
+	flags.StringVar(&l.deviceFile, "device-file", "device.json", "file in which setup remembers the device")
 	flags.StringVar(&l.hostIP, "host-ip", "", "address of this computer as set in TFTP_IP (default: found automatically)")
 	flags.StringVar(&l.disk, "disk", "/dev/mmcblk0", "disk to write on the device")
 	flags.StringVar(&l.cacheDir, "cache-dir", "build/images", "directory for unpacked images")
 	flags.IntVar(&l.httpPort, "http-port", 8069, "port for the image and the bundle")
 	flags.IntVar(&l.tftpPort, "tftp-port", 69, "port for the bootloader, a Raspberry Pi always uses 69")
-	flags.BoolVar(&l.noReboot, "no-reboot", false, "don't restart the device over SSH, someone switches it on by hand")
 	flags.DurationVar(&l.flashTimeout, "flash-timeout", 20*time.Minute, "time limit for flashing, including the first boot")
 	bundle := ""
 	testTimeout := 30 * time.Minute
-	if command != "flash" {
+	imageUser, yes := "root", false
+	if command == "setup" {
+		flags.StringVar(&imageUser, "image-user", imageUser, "user for logging in to the new image")
+		flags.BoolVar(&yes, "yes", false, "don't ask before changing the device")
+	} else {
+		flags.BoolVar(&l.noReboot, "no-reboot", false, "don't restart the device over SSH, someone switches it on by hand")
+	}
+	if command == "test" || command == "fetch" {
 		flags.StringVar(&bundle, "bundle", "", "update bundle: a file (.raucb, .mender or .rugixb) or a GitHub source")
 	}
 	if command == "test" {
@@ -95,6 +105,12 @@ func run(ctx context.Context, args []string) error {
 	l.bootDir = *bootDir
 	if command == "fetch" {
 		return l.fetch(ctx, bundle)
+	}
+	if command == "setup" {
+		if flags.NArg() > 0 {
+			return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+		}
+		return l.setup(ctx, imageUser, yes)
 	}
 	if err := l.check(); err != nil {
 		return err
@@ -127,7 +143,7 @@ func run(ctx context.Context, args []string) error {
 }
 
 type lab struct {
-	variant, downloadDir                                       string
+	variant, downloadDir, deviceFile                           string
 	bootDir, imageFile, serial, target, hostIP, disk, cacheDir string
 	httpPort, tftpPort                                         int
 	noReboot                                                   bool
@@ -172,11 +188,14 @@ func (l *lab) fetch(ctx context.Context, bundle string) error {
 }
 
 func (l *lab) check() error {
-	if l.imageFile == "" || l.serial == "" || l.target == "" {
-		return errors.New("--image, --serial and --device are required")
+	if l.imageFile == "" {
+		return errors.New("--image is required")
 	}
-	if _, err := os.Stat(l.bootDir + "/rescue.cpio.gz"); err != nil {
-		return fmt.Errorf("the rescue system is missing, run \"just build\" first: %w", err)
+	if err := l.checkRescue(); err != nil {
+		return err
+	}
+	if err := l.useSaved(); err != nil {
+		return err
 	}
 	l.device = device.New(l.target)
 	l.target = l.device.Target
@@ -186,6 +205,13 @@ func (l *lab) check() error {
 			return fmt.Errorf("find the address of this computer, or set --host-ip: %w", err)
 		}
 		l.hostIP = ip
+	}
+	return nil
+}
+
+func (l *lab) checkRescue() error {
+	if _, err := os.Stat(l.bootDir + "/rescue.cpio.gz"); err != nil {
+		return fmt.Errorf("the rescue system is missing, run \"just build\" first: %w", err)
 	}
 	return nil
 }
@@ -224,25 +250,35 @@ func (l *lab) serve(ctx context.Context, work func(context.Context) error) error
 }
 
 func (l *lab) flash(ctx context.Context) error {
+	return l.flashAfter(ctx, l.restart)
+}
+
+// restart brings the device into the rescue system.
+func (l *lab) restart(ctx context.Context) error {
+	if l.noReboot {
+		log.Printf("flash: waiting, switch the device off and on now")
+		return nil
+	}
+	serial, err := l.device.Serial(ctx)
+	if err != nil {
+		return fmt.Errorf("%w\nIf the device doesn't answer any more, use --no-reboot and switch it off and on", err)
+	}
+	if !strings.EqualFold(serial, l.serial) {
+		return fmt.Errorf("%s has serial %s, not %s: nothing was changed", l.target, serial, l.serial)
+	}
+	log.Printf("flash: restarting %s into the rescue system", l.target)
+	return l.device.Reboot(ctx)
+}
+
+// flashAfter offers the rescue system, calls restart and waits until the new system runs.
+func (l *lab) flashAfter(ctx context.Context, restart func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, l.flashTimeout)
 	defer cancel()
 
 	result := l.server.Arm(l.image.Job(l.disk), l.image.Raw)
 	defer l.server.Disarm()
-	if l.noReboot {
-		log.Printf("flash: waiting, switch the device off and on now")
-	} else {
-		serial, err := l.device.Serial(ctx)
-		if err != nil {
-			return fmt.Errorf("%w\nIf the device doesn't answer any more, use --no-reboot and switch it off and on", err)
-		}
-		if !strings.EqualFold(serial, l.serial) {
-			return fmt.Errorf("%s has serial %s, not %s: nothing was changed", l.target, serial, l.serial)
-		}
-		log.Printf("flash: restarting %s into the rescue system", l.target)
-		if err := l.device.Reboot(ctx); err != nil {
-			return err
-		}
+	if err := restart(ctx); err != nil {
+		return err
 	}
 	select {
 	case r := <-result:

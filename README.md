@@ -8,8 +8,8 @@ It works with the RAUC, Mender and Rugix images of
 [meta-tedge](https://github.com/thin-edge/meta-tedge) and
 [tedge-rugix-image](https://github.com/thin-edge/tedge-rugix-image).
 
-> **Status:** the rescue system and the flashing are tested in an emulator.
-> Nothing has run on a real Raspberry Pi yet. See [What to check first](#what-to-check-first).
+> **Status:** flashing works on a real Raspberry Pi and in an emulator.
+> `setup`, `update` and `rollback` have not run on a real one yet. See [What to check first](#what-to-check-first).
 
 ## How it works
 
@@ -45,41 +45,56 @@ Releases of public repositories need no login.
 
 ## Set up the Raspberry Pi (once)
 
-Give the computer and the Pi fixed addresses in your router. Then start the Pi with
-Raspberry Pi OS and run:
+Give the computer and the Pi fixed addresses in your router. Start the Pi with Raspberry Pi OS,
+connected by cable and with SSH turned on, then run:
 
 ```sh
-sudo rpi-eeprom-update -a && sudo reboot
+bin/ab-lab setup --device pi@raspberrypi.local \
+    --variant tedge-raspios-arm64-tryboot \
+    --image thin-edge/tedge-rugix-image@release
 ```
 
-After the restart, open the bootloader settings with `sudo -E rpi-eeprom-config --edit` and set:
+This shows which device it found and asks before it changes anything. Then it
 
-```ini
-# Network first, then SD card, then start over
-BOOT_ORDER=0xf12
-# Replace this with the address of the computer that runs ab-lab
-TFTP_IP=192.168.1.10
-# Reset if loading the system hangs
-BOOT_WATCHDOG_TIMEOUT=120
-```
+1. stores the bootloader settings: network first, then SD card, and the address of your computer
+2. restarts the Pi and replaces **everything on its SD card** with the image
+3. waits for the new system and saves serial number and address in `device.json`, so the other
+   commands don't need them.
 
-Check with `vcgencmd bootloader_config`, restart once more and note the serial number:
+SSH may ask for the password of the Pi twice. The user needs `sudo` without a password.
 
-```sh
-tr -d '\0' </proc/device-tree/serial-number; echo
-```
+- Without `--image`, only the settings change and the SD card stays as it is.
+- If the address of your computer changes, run `setup` again.
+- `--image-user NAME` sets the user for the new image, if it is not root.
 
-`ab-lab` logs in to the image under test as root, without a password prompt. It ignores the SSH
+`ab-lab` logs in to the image under test without a password prompt. It ignores the SSH
 fingerprint and leaves your `known_hosts` file alone, because every flash gives the Pi a new one.
 
 - meta-tedge images accept root without a password.
 - tedge-rugix-image releases accept the SSH keys of the thin-edge.io maintainers on GitHub.
+- A user other than root needs `sudo` without a password.
+
+<details>
+<summary>Changing the bootloader settings by hand</summary>
+
+Run `sudo -E rpi-eeprom-config --edit` on the Pi, set these values and restart:
+
+```ini
+BOOT_ORDER=0xf12
+# The address of the computer that runs ab-lab
+TFTP_IP=192.168.1.10
+BOOT_WATCHDOG_TIMEOUT=120
+```
+
+Then run `ab-lab setup` without `--image` to check and save them, or give `--serial` and `--device`
+to every command.
+
+</details>
 
 ## Run the tests
 
 ```sh
 bin/ab-lab test \
-    --serial 0123456789abcdef --device 192.168.1.50 \
     --variant tedge-raspios-arm64-tryboot \
     --image thin-edge/tedge-rugix-image@release \
     --bundle thin-edge/tedge-rugix-image@pr:45
@@ -87,19 +102,6 @@ bin/ab-lab test \
 
 This updates from the latest release to the build of pull request 45. The exit code is 0 if all
 scenarios pass.
-
-### The first flash
-
-Raspberry Pi OS has no root login, so restart the Pi yourself this time:
-
-```sh
-bin/ab-lab flash --no-reboot \
-    --serial 0123456789abcdef --device 192.168.1.50 \
-    --variant tedge-raspios-arm64-tryboot \
-    --image thin-edge/tedge-rugix-image@release
-```
-
-Run `sudo reboot` on the Pi when `ab-lab` says that it is waiting.
 
 | Scenario | What happens | Passes if |
 | --- | --- | --- |
@@ -168,7 +170,7 @@ These points could not be checked without a Raspberry Pi:
 3. **The RAUC and Mender images start on a Raspberry Pi 5.** They use U-Boot, and the
    documentation of meta-tedge only names the Raspberry Pi 3 and 4.
 
-Start with `flash` and the Rugix image, then run `test`.
+Start with the Rugix image.
 
 ## Development
 

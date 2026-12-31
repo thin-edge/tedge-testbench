@@ -42,7 +42,7 @@ const asRoot = `[ "$(id -u)" = 0 ] && exec sh -s; exec sudo -n sh -s`
 
 // Run executes a shell script as root on the device and returns its output.
 func (d *Device) Run(ctx context.Context, script string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	args := append(append([]string{}, d.SSH[1:]...), d.Target, asRoot)
 	cmd := exec.CommandContext(ctx, d.SSH[0], args...)
@@ -98,9 +98,11 @@ func (d *Device) Serial(ctx context.Context) (string, error) {
 	return d.Run(ctx, `tr -d '\0' </proc/device-tree/serial-number`)
 }
 
+const rebootScript = "nohup sh -c 'sleep 1; reboot' >/dev/null 2>&1 &\n"
+
 // Reboot asks for a restart and does not wait for it.
 func (d *Device) Reboot(ctx context.Context) error {
-	_, err := d.Run(ctx, "nohup sh -c 'sleep 1; reboot' >/dev/null 2>&1 &\n")
+	_, err := d.Run(ctx, rebootScript)
 	return err
 }
 

@@ -62,15 +62,20 @@ IMAGE_SIZE=$(wc -c <"$WORK/image.img")
 head -c 67108864 /dev/urandom >"$WORK/card.img"
 head -c 1048576 "$WORK/image.img" | dd of="$WORK/card.img" conv=notrunc status=none
 
-# Stands in for the flashed device after its restart.
+# Stands in for the device: first with Raspberry Pi OS, then with the flashed image.
 cat >"$WORK/bin/ssh" <<EOF
 #!/bin/sh
-printf '%s\nboot-2\nA\n' "$SERIAL"
+script=\$(cat)
+case "\$script" in
+    *"rpi-eeprom-config --apply"*) echo "\$*" >"$WORK/applied"; echo "\$script" >>"$WORK/applied" ;;
+    *eth0*) printf 'Raspberry Pi 4 Model B\n%s\nboot-1\n127.0.0.1\nBOOT_ORDER=0xf41\n' "$SERIAL" ;;
+    *) printf '%s\nboot-2\nA\n' "$SERIAL" ;;
+esac
 EOF
 chmod +x "$WORK/bin/ssh"
 
-PATH="$WORK/bin:$PATH" bin/ab-lab flash --image "$WORK/image.img.gz" --serial "$SERIAL" --device root@127.0.0.1 \
-    --host-ip 10.0.2.2 --http-port "$HTTP" --tftp-port "$TFTP" --cache-dir "$WORK/cache" --no-reboot --flash-timeout 65s &
+PATH="$WORK/bin:$PATH" bin/ab-lab setup --yes --image "$WORK/image.img.gz" --device pi@localhost --device-file "$WORK/device.json" \
+    --host-ip 10.0.2.2 --http-port "$HTTP" --tftp-port "$TFTP" --cache-dir "$WORK/cache" --flash-timeout 65s &
 HOST_PID=$!
 
 fetch() { curl -sSf --max-time 10 "tftp://127.0.0.1:$TFTP/23456789/$1" -o "$WORK/$1"; }
@@ -102,4 +107,8 @@ fi
 cmp -n "$IMAGE_SIZE" "$WORK/image.img" "$WORK/card.img"
 # The start of the space behind the image must be empty.
 tail -c "+$((IMAGE_SIZE + 1))" "$WORK/card.img" | head -c 16777216 | tr -d '\0' | wc -c | grep -qx ' *0'
+grep -q pi@localhost "$WORK/applied"
+grep -q '^TFTP_IP=10.0.2.2$' "$WORK/applied"
+grep -q '"device": "root@127.0.0.1"' "$WORK/device.json"
+grep -q "\"serial\": \"$SERIAL\"" "$WORK/device.json"
 echo "emulator test passed"
