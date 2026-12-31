@@ -1,4 +1,4 @@
-// Command ab-lab flashes a Raspberry Pi 5 over the network and tests A/B updates on it.
+// Command ab-lab flashes a Raspberry Pi 4 or 5 over the network and tests A/B updates on it.
 package main
 
 import (

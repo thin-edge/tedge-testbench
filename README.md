@@ -1,6 +1,6 @@
 # pi-ab-lab
 
-Tests A/B updates on a real Raspberry Pi 5, without a power relay and without touching the SD card.
+Tests A/B updates on a real Raspberry Pi 4 or 5, without a power relay and without touching the SD card.
 
 One command flashes a clean image over the network, installs an update bundle through thin-edge.io
 and checks that the device ends up in the right slot.
@@ -9,7 +9,7 @@ It works with the RAUC, Mender and Rugix images of
 [tedge-rugix-image](https://github.com/thin-edge/tedge-rugix-image).
 
 > **Status:** the rescue system and the flashing are tested in an emulator.
-> Nothing has run on a real Raspberry Pi 5 yet. See [What to check first](#what-to-check-first).
+> Nothing has run on a real Raspberry Pi yet. See [What to check first](#what-to-check-first).
 
 ## How it works
 
@@ -57,13 +57,13 @@ After the restart, open the bootloader settings with `sudo -E rpi-eeprom-config 
 ```ini
 # Network first, then SD card, then start over
 BOOT_ORDER=0xf12
-# Address of the computer that runs ab-lab
+# Replace this with the address of the computer that runs ab-lab
 TFTP_IP=192.168.1.10
 # Reset if loading the system hangs
 BOOT_WATCHDOG_TIMEOUT=120
 ```
 
-Restart once more and note the serial number:
+Check with `vcgencmd bootloader_config`, restart once more and note the serial number:
 
 ```sh
 tr -d '\0' </proc/device-tree/serial-number; echo
@@ -119,13 +119,15 @@ Run `sudo reboot` on the Pi when `ab-lab` says that it is waiting.
 | `OWNER/REPO@branch:NAME` | the newest build of a branch |
 | `OWNER/REPO@run:ID` | a certain workflow run |
 
-`--variant` chooses the file. For a Raspberry Pi 5:
+`--variant` chooses the file. For a Raspberry Pi 4 or 5:
 
 | Repository | Variant |
 | --- | --- |
 | tedge-rugix-image | `tedge-raspios-arm64-tryboot` |
 | meta-tedge | `core-image-tedge-rugix_raspberrypi-armv8`, `core-image-tedge-rauc_raspberrypi-armv8` or `core-image-tedge-mender_raspberrypi-armv8` |
 
+- Don't use `tedge-raspios-arm64-tryboot-pi4`, not even on a Raspberry Pi 4. It carries a bootloader
+  update, which could overwrite the settings above.
 - meta-tedge has no release with images, so use `@branch:scarthgap` or `@pr:NUMBER`.
   Its pull requests are only built after a maintainer comments `/test`.
 - RAUC checks signatures. meta-tedge signs pull request builds with the development key and can sign
@@ -154,7 +156,7 @@ hanging update needs a hand on the plug.
 
 ## What to check first
 
-These points could not be checked without a Raspberry Pi 5:
+These points could not be checked without a Raspberry Pi:
 
 1. **The bootloader moves on quickly after "file not found".** If every start takes 30 seconds or
    more longer than before, it waits for a timeout instead.

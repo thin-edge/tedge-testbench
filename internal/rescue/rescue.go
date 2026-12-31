@@ -1,4 +1,4 @@
-// Package rescue puts together the files that a Raspberry Pi 5 loads over TFTP.
+// Package rescue puts together the files that a Raspberry Pi 4 or 5 loads over TFTP.
 package rescue
 
 import (
@@ -17,8 +17,15 @@ import (
 const firmwareCommit = "6f0881cba8bea8ec24956a5718714730e9936ec5"
 
 // firmwareFiles lists what the bootloader asks for, with sha256 checksums. The drivers for the
-// network and the SD card are built into this kernel, so the rescue system needs no modules.
+// network and the SD card are built into these kernels, so the rescue system needs no modules.
 var firmwareFiles = map[string]string{
+	// Raspberry Pi 4. Its bootloader also loads the start and fixup files, a Pi 5 has them in flash.
+	"start4.elf":          "560ead37044d849325755d3684ac1f74654b3ce6450604a42df6dd832cda9ede",
+	"fixup4.dat":          "d181d5055daebac22513d6904fa9ce21d1e99b852cc391af095ade6f0b45c400",
+	"kernel8.img":         "f80aa8bb092c0df9401065ec1b4ee8b8846c4d9a1bb3272662b50acbd89da68b",
+	"bcm2711-rpi-4-b.dtb": "75761b73c284e26623e4d1624bff13e67bce2ae620880efd81d6571a3739fcfb",
+
+	// Raspberry Pi 5.
 	"kernel_2712.img":          "6efbcb3e7ba6687424dda8ba44ba151d6c76533a74cf3e1437156c85f68e9975",
 	"bcm2712-rpi-5-b.dtb":      "a5165cb562035f479ea9f5a81cedf7b6596ea32a0598608c4dc3b77ada909c60",
 	"bcm2712d0-rpi-5-b.dtb":    "4082ebf6aa3203728e6d58449a8162550d06f76b994f590605aaa8638128c6a1",
@@ -28,9 +35,12 @@ var firmwareFiles = map[string]string{
 
 const configTxt = `# Written by ab-lab
 arm_64bit=1
-kernel=kernel_2712.img
-initramfs rescue.cpio.gz followkernel
 enable_uart=1
+initramfs rescue.cpio.gz followkernel
+[pi4]
+kernel=kernel8.img
+[pi5]
+kernel=kernel_2712.img
 `
 
 // Build fills dir with the firmware files, the configuration and an initramfs that holds only
@@ -52,8 +62,9 @@ func Build(dir, initProgram string) error {
 }
 
 // Cmdline is the kernel command line. The kernel gets its address by DHCP before /init starts.
+// The firmware replaces serial0 with the serial port of the model.
 func Cmdline(hostURL string) string {
-	return "console=tty1 console=ttyAMA10,115200 ip=dhcp panic=10 ab_lab.host=" + hostURL + "\n"
+	return "console=serial0,115200 console=tty1 ip=dhcp panic=10 ab_lab.host=" + hostURL + "\n"
 }
 
 func download(path, name, sum string) error {
