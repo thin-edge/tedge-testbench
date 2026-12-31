@@ -103,6 +103,10 @@ func (s *Server) readBootFile(name string, rf io.ReaderFrom) error {
 	if job, _ := s.armed(); job == nil {
 		return os.ErrNotExist
 	}
+	// Some files are optional, so a refusal is normal. Without this line, a device that asks for the
+	// wrong files looks the same as one that never asks.
+	client := rf.(tftp.OutgoingTransfer).RemoteAddr()
+	log.Printf("boot: %s asks for %s", client.IP, name)
 	name = strings.TrimPrefix(path.Clean("/"+name), "/")
 	if dir, rest, ok := strings.Cut(name, "/"); ok && serialPrefix.MatchString(dir) {
 		if !strings.HasSuffix(s.serial, dir) {
