@@ -116,7 +116,7 @@ if [ "$(tr -d '\0' </proc/device-tree/serial-number)" != %s ]; then
     echo "another device answers at this address now, nothing was changed" >&2
     exit 1
 fi
-`, quote(serial))
+`, Quote(serial))
 	if settings != "" {
 		script += fmt.Sprintf(`if ! command -v rpi-eeprom-config >/dev/null; then
     echo "rpi-eeprom-config is missing, start the device with Raspberry Pi OS for the setup" >&2
@@ -126,7 +126,7 @@ file=$(mktemp)
 printf '%%s' %s >"$file"
 rpi-eeprom-config --apply "$file" </dev/null
 rm "$file"
-`, quote(settings))
+`, Quote(settings))
 	}
 	_, err := d.Run(ctx, script+rebootScript)
 	return err

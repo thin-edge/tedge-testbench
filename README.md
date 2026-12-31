@@ -115,7 +115,20 @@ the result, so don't use it for a final check.
 | `update` | Installs the bundle, then restarts once more | The other slot is active, also after the extra restart |
 | `rollback` | Sets a cloud address that does not exist, then installs the bundle | The new slot was started, its health check failed, and the old slot is active again |
 
-`rollback` takes at least 5 to 10 minutes, because the images retry their health check that long.
+Images with tiny-edge instead of thin-edge.io work too, and need no connection to Cumulocity.
+`ab-lab` runs the handler script that `firmware.handler` in `/etc/tiny-edge/tiny-edge.conf` names, for
+example `firmware-rauc`, with the steps that tiny-edge would use:
+
+| Scenario | What happens | Passes if |
+| --- | --- | --- |
+| `update` | `check`, `install`, restart, `verify`, `commit`, then 5 more restarts | The other slot stays active |
+| `rollback` | `check`, `install`, restart, `rollback`, restart | The old slot is active again |
+| `fallback` | `check`, `install`, then restarts without a `commit` | The bootloader goes back to the old slot within 5 restarts |
+
+This tests the image, the bundle and the bootloader, but not the update through tiny-edge itself.
+`fallback` only runs if you name it.
+
+With thin-edge.io, `rollback` takes at least 5 to 10 minutes, because the images retry their health check that long.
 
 ### Images and bundles
 

@@ -31,8 +31,8 @@ const usage = `Usage:
   ab-lab flash --image SOURCE [options]
       Write the image to the SD card and wait for the device to boot from it.
   ab-lab test --image SOURCE --bundle SOURCE [options] [SCENARIO...]
-      Flash the image before each scenario, then run it. Scenarios: update, rollback.
-      Default: all. With --no-flash, test the system that is on the SD card now.
+      Flash the image before each scenario, then run it. Scenarios: update, rollback,
+      and for images with tiny-edge also fallback. Default: update and rollback. With --no-flash, test the system that is on the SD card now.
   ab-lab fetch --image SOURCE --bundle SOURCE --variant NAME
       Only download, and print the paths.
 
@@ -130,7 +130,7 @@ func run(ctx context.Context, args []string) error {
 		names = []string{"update", "rollback"}
 	}
 	for _, name := range names {
-		if abtest.Scenarios[name] == nil {
+		if !slices.Contains(abtest.Names(), name) {
 			return fmt.Errorf("unknown scenario %q", name)
 		}
 	}
@@ -357,7 +357,7 @@ func (l *lab) test(ctx context.Context, bundle string, names []string, timeout t
 			return err
 		}
 		testCtx, cancel := context.WithTimeout(ctx, timeout)
-		err := abtest.Scenarios[name](t, testCtx)
+		err := t.Run(testCtx, name)
 		cancel()
 		if err != nil {
 			log.Printf("test: FAIL %s: %v", name, err)

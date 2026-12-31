@@ -29,6 +29,10 @@ func (f *fakeDevice) Run(_ context.Context, script string) (string, error) {
 	return f.cloud, nil
 }
 
+func (f *fakeDevice) RunLong(ctx context.Context, script string) (string, error) {
+	return f.Run(ctx, script)
+}
+
 func (f *fakeDevice) State(context.Context) (device.State, error) {
 	f.now = f.steps[0]
 	if len(f.steps) > 1 {

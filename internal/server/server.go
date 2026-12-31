@@ -41,6 +41,7 @@ type Server struct {
 	failures int
 	finished chan flash.Result
 	bundle   string
+	asked    bool // the device asked for the bundle
 }
 
 // New returns a server for the Raspberry Pi with the given serial number.
@@ -177,12 +178,17 @@ func (s *Server) getImage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) getBundle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	bundle := s.bundle
+	first := !s.asked
+	s.asked = true
 	s.mu.Unlock()
 	if bundle == "" || r.PathValue("name") != filepath.Base(bundle) {
 		http.NotFound(w, r)
 		return
 	}
-	log.Printf("bundle: the device downloads %s", filepath.Base(bundle))
+	// RAUC reads a bundle in many small parts.
+	if first {
+		log.Printf("bundle: the device downloads %s", filepath.Base(bundle))
+	}
 	serveFile(w, r, bundle)
 }
 

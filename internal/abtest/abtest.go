@@ -15,6 +15,7 @@ import (
 // Device is what the scenarios need from the device under test.
 type Device interface {
 	Run(ctx context.Context, script string) (string, error)
+	RunLong(ctx context.Context, script string) (string, error)
 	State(ctx context.Context) (device.State, error)
 	Reboot(ctx context.Context) error
 	WaitForBoot(ctx context.Context, oldBootID string, poll time.Duration) (device.State, error)
@@ -30,7 +31,7 @@ type Test struct {
 	Poll time.Duration
 }
 
-// Scenarios maps the names for the command line to the scenarios.
+// Scenarios are for devices with thin-edge.io, which runs the update as if the cloud asked for it.
 var Scenarios = map[string]func(Test, context.Context) error{
 	"update":   Test.Update,
 	"rollback": Test.Rollback,

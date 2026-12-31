@@ -44,6 +44,11 @@ const asRoot = `[ "$(id -u)" = 0 ] && exec sh -s; exec sudo -n sh -s`
 func (d *Device) Run(ctx context.Context, script string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	return d.RunLong(ctx, script)
+}
+
+// RunLong is like Run, but only ctx limits the time.
+func (d *Device) RunLong(ctx context.Context, script string) (string, error) {
 	args := append(append([]string{}, d.SSH[1:]...), d.Target, asRoot)
 	cmd := exec.CommandContext(ctx, d.SSH[0], args...)
 	// The script goes through stdin, so the login shell of the device never parses it.
@@ -150,13 +155,13 @@ func (d *Device) StartUpdate(ctx context.Context, u Update) error {
 		return err
 	}
 	_, err = d.Run(ctx, fmt.Sprintf("set -e\ntedge mqtt pub --retain --qos 1 %s %s\n",
-		quote(firmwareTopic+u.ID), quote(string(payload))))
+		Quote(firmwareTopic+u.ID), Quote(string(payload))))
 	return err
 }
 
 // UpdateStatus reads the progress of an update.
 func (d *Device) UpdateStatus(ctx context.Context, id string) (Update, error) {
-	out, err := d.Run(ctx, fmt.Sprintf("tedge mqtt sub --no-topic --retained-only --count 1 --duration 5s %s", quote(firmwareTopic+id)))
+	out, err := d.Run(ctx, fmt.Sprintf("tedge mqtt sub --no-topic --retained-only --count 1 --duration 5s %s", Quote(firmwareTopic+id)))
 	if err != nil {
 		return Update{}, err
 	}
@@ -170,6 +175,7 @@ func (d *Device) UpdateStatus(ctx context.Context, id string) (Update, error) {
 	return u, nil
 }
 
-func quote(s string) string {
+// Quote makes a text safe to use in a shell script.
+func Quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
