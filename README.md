@@ -69,7 +69,8 @@ Check with `vcgencmd bootloader_config`, restart once more and note the serial n
 tr -d '\0' </proc/device-tree/serial-number; echo
 ```
 
-`ab-lab` logs in to the image under test as root, without a password prompt:
+`ab-lab` logs in to the image under test as root, without a password prompt. It ignores the SSH
+fingerprint and leaves your `known_hosts` file alone, because every flash gives the Pi a new one.
 
 - meta-tedge images accept root without a password.
 - tedge-rugix-image releases accept the SSH keys of the thin-edge.io maintainers on GitHub.
@@ -78,7 +79,7 @@ tr -d '\0' </proc/device-tree/serial-number; echo
 
 ```sh
 bin/ab-lab test \
-    --serial 0123456789abcdef --device root@192.168.1.50 \
+    --serial 0123456789abcdef --device 192.168.1.50 \
     --variant tedge-raspios-arm64-tryboot \
     --image thin-edge/tedge-rugix-image@release \
     --bundle thin-edge/tedge-rugix-image@pr:45
@@ -93,7 +94,7 @@ Raspberry Pi OS has no root login, so restart the Pi yourself this time:
 
 ```sh
 bin/ab-lab flash --no-reboot \
-    --serial 0123456789abcdef --device root@192.168.1.50 \
+    --serial 0123456789abcdef --device 192.168.1.50 \
     --variant tedge-raspios-arm64-tryboot \
     --image thin-edge/tedge-rugix-image@release
 ```

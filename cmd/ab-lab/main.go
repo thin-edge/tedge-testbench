@@ -25,9 +25,9 @@ import (
 const usage = `Usage:
   ab-lab build --init FILE [--boot-dir DIR]
       Put the rescue system together.
-  ab-lab flash --image SOURCE --serial SERIAL --device root@HOST [options]
+  ab-lab flash --image SOURCE --serial SERIAL --device ADDRESS [options]
       Write the image to the SD card and wait for the device to boot from it.
-  ab-lab test --image SOURCE --bundle SOURCE --serial SERIAL --device root@HOST [options] [SCENARIO...]
+  ab-lab test --image SOURCE --bundle SOURCE --serial SERIAL --device ADDRESS [options] [SCENARIO...]
       Flash the image before each scenario, then run it. Scenarios: update, rollback.
       Default: all.
   ab-lab fetch --image SOURCE --bundle SOURCE --variant NAME
@@ -75,7 +75,7 @@ func run(ctx context.Context, args []string) error {
 	flags.StringVar(&l.variant, "variant", "", "which file to take from GitHub, for example tedge-raspios-arm64-tryboot")
 	flags.StringVar(&l.downloadDir, "download-dir", "build/downloads", "directory for files from GitHub")
 	flags.StringVar(&l.serial, "serial", "", "serial number of the device, from /proc/device-tree/serial-number")
-	flags.StringVar(&l.target, "device", "", "SSH target of the device, for example root@192.168.1.50")
+	flags.StringVar(&l.target, "device", "", "address of the device, or USER@ADDRESS (default user: root)")
 	flags.StringVar(&l.hostIP, "host-ip", "", "address of this computer as set in TFTP_IP (default: found automatically)")
 	flags.StringVar(&l.disk, "disk", "/dev/mmcblk0", "disk to write on the device")
 	flags.StringVar(&l.cacheDir, "cache-dir", "build/images", "directory for unpacked images")
@@ -179,6 +179,7 @@ func (l *lab) check() error {
 		return fmt.Errorf("the rescue system is missing, run \"just build\" first: %w", err)
 	}
 	l.device = device.New(l.target)
+	l.target = l.device.Target
 	if l.hostIP == "" {
 		ip, err := localAddress(l.target)
 		if err != nil {

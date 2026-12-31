@@ -84,3 +84,11 @@ func TestWaitShowsWhyTheDeviceIsNotReady(t *testing.T) {
 		t.Errorf("reason shown %d times, want 1: %s", n, out.String())
 	}
 }
+
+func TestLogsInAsRootByDefault(t *testing.T) {
+	for target, want := range map[string]string{"192.168.1.50": "root@192.168.1.50", "pi@host": "pi@host"} {
+		if got := New(target).Target; got != want {
+			t.Errorf("New(%q).Target = %q, want %q", target, got, want)
+		}
+	}
+}
