@@ -182,6 +182,7 @@ func (s *Server) getBundle(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	log.Printf("bundle: the device downloads %s", filepath.Base(bundle))
 	serveFile(w, r, bundle)
 }
 

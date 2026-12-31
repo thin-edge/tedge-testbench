@@ -48,8 +48,8 @@ func (f *fakeDevice) WaitForBoot(context.Context, string, time.Duration) (device
 
 func (f *fakeDevice) StartUpdate(context.Context, device.Update) error { return nil }
 
-func (f *fakeDevice) UpdateStatus(context.Context, string) (device.Update, error) {
-	return device.Update{Status: f.now.status, Reason: "the reason"}, nil
+func (f *fakeDevice) UpdateStatus(_ context.Context, id string) (device.Update, error) {
+	return device.Update{ID: id, Status: f.now.status, Reason: "the reason"}, nil
 }
 
 func TestScenarios(t *testing.T) {
@@ -102,5 +102,15 @@ func TestRollbackPutsTheCloudAddressBack(t *testing.T) {
 		if got := d.scripts[len(d.scripts)-1]; got != want {
 			t.Errorf("old address %q: last command = %q, want %q", old, got, want)
 		}
+	}
+}
+
+func TestShowsTheDeviceLogOfAFailedUpdate(t *testing.T) {
+	d := &fakeDevice{steps: []step{{slot: "A"}, {slot: "A", status: "failed"}}}
+	if err := (Test{Device: d, Poll: time.Millisecond}).Update(context.Background()); err == nil {
+		t.Fatal("no error")
+	}
+	if last := d.scripts[len(d.scripts)-1]; !strings.Contains(last, "workflow-firmware_update-ab-lab-") {
+		t.Errorf("last command = %q", last)
 	}
 }

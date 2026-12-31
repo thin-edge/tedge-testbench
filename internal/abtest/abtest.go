@@ -48,6 +48,7 @@ func (t Test) Update(ctx context.Context) error {
 		return err
 	}
 	if final.Status != "successful" {
+		t.showLog(ctx, final.ID)
 		return fmt.Errorf("the update ended as %q: %s", final.Status, final.Reason)
 	}
 	if after.Slot == before.Slot {
@@ -86,6 +87,7 @@ func (t Test) Rollback(ctx context.Context) error {
 		return err
 	}
 	if final.Status != "failed" {
+		t.showLog(ctx, final.ID)
 		return fmt.Errorf("the update should have been rolled back, but ended as %q", final.Status)
 	}
 	if after.Slot != before.Slot {
@@ -93,6 +95,7 @@ func (t Test) Rollback(ctx context.Context) error {
 	}
 	// Without this check, an update that never started would pass as a rollback.
 	if len(slots) < 2 {
+		t.showLog(ctx, final.ID)
 		return fmt.Errorf("the device never ran the new slot, so nothing was rolled back: %s", final.Reason)
 	}
 	return nil
@@ -107,6 +110,16 @@ func (t Test) restoreCloud(ctx context.Context, old string) {
 	if _, err := t.Device.Run(ctx, script); err != nil {
 		log.Printf("test: the cloud address on the device is still %s: %v", noCloud, err)
 	}
+}
+
+// showLog prints what the device wrote about an update, because the next flash can erase it.
+func (t Test) showLog(ctx context.Context, id string) {
+	out, err := t.Device.Run(ctx, `tail -n 80 "$(tedge config get logs.path)/agent/workflow-firmware_update-`+id+`.log"`)
+	if err != nil {
+		log.Printf("test: can't read the log of the update: %v", err)
+		return
+	}
+	log.Printf("test: end of the update log on the device:\n%s", out)
 }
 
 // install runs an update to its end. slots holds every slot that was seen running meanwhile.
