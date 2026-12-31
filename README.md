@@ -69,8 +69,7 @@ Restart once more and note the serial number:
 tr -d '\0' </proc/device-tree/serial-number; echo
 ```
 
-`ab-lab` needs to log in with an SSH key, as root or as a user with password-free sudo.
-The first login goes to Raspberry Pi OS, all later ones go to the image under test:
+`ab-lab` logs in to the image under test as root, without a password prompt:
 
 - meta-tedge images accept root without a password.
 - tedge-rugix-image releases accept the SSH keys of the thin-edge.io maintainers on GitHub.
@@ -86,8 +85,20 @@ bin/ab-lab test \
 ```
 
 This updates from the latest release to the build of pull request 45. The exit code is 0 if all
-scenarios pass. For the first flash from Raspberry Pi OS, use
-`bin/ab-lab flash --device pi@192.168.1.50` with the same image.
+scenarios pass.
+
+### The first flash
+
+Raspberry Pi OS has no root login, so restart the Pi yourself this time:
+
+```sh
+bin/ab-lab flash --no-reboot \
+    --serial 0123456789abcdef --device root@192.168.1.50 \
+    --variant tedge-raspios-arm64-tryboot \
+    --image thin-edge/tedge-rugix-image@release
+```
+
+Run `sudo reboot` on the Pi when `ab-lab` says that it is waiting.
 
 | Scenario | What happens | Passes if |
 | --- | --- | --- |
