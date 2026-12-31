@@ -2,10 +2,12 @@ package device
 
 import (
 	"context"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // local runs the scripts on this computer, with fake versions of the given commands. PATH holds
@@ -65,5 +67,20 @@ func TestFailedScriptReportsItsOutput(t *testing.T) {
 	_, err := local(t, nil).Run(context.Background(), "echo what went wrong >&2; exit 3")
 	if err == nil || !strings.Contains(err.Error(), "what went wrong") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestWaitShowsWhyTheDeviceIsNotReady(t *testing.T) {
+	var out strings.Builder
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
+	d := &Device{Target: "pi", SSH: []string{"sh", "-c", "echo Permission denied >&2; exit 255"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := d.WaitForBoot(ctx, "", 20*time.Millisecond); err == nil {
+		t.Error("no error")
+	}
+	if n := strings.Count(out.String(), "Permission denied"); n != 1 {
+		t.Errorf("reason shown %d times, want 1: %s", n, out.String())
 	}
 }

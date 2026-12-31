@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -111,6 +112,10 @@ func (d *Device) WaitForBoot(ctx context.Context, oldBootID string, poll time.Du
 			err = errors.New("the device has not restarted yet")
 		}
 		if ctx.Err() == nil {
+			// Shown at once, because some reasons, such as a refused login, never go away by waiting.
+			if last == nil || last.Error() != err.Error() {
+				log.Printf("device: not ready: %v", err)
+			}
 			last = err
 		}
 		select {
