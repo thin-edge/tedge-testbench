@@ -32,7 +32,7 @@ const usage = `Usage:
       Write the image to the SD card and wait for the device to boot from it.
   ab-lab test --image SOURCE --bundle SOURCE [options] [SCENARIO...]
       Flash the image before each scenario, then run it. Scenarios: update, rollback.
-      Default: all.
+      Default: all. With --no-flash, test the system that is on the SD card now.
   ab-lab fetch --image SOURCE --bundle SOURCE --variant NAME
       Only download, and print the paths.
 
@@ -99,6 +99,7 @@ func run(ctx context.Context, args []string) error {
 		flags.StringVar(&bundle, "bundle", "", "update bundle: a file (.raucb, .mender or .rugixb) or a GitHub source")
 	}
 	if command == "test" {
+		flags.BoolVar(&l.noFlash, "no-flash", false, "test the system that is on the SD card now, --image is not used")
 		flags.DurationVar(&testTimeout, "test-timeout", testTimeout, "time limit for each scenario")
 	}
 	flags.Parse(args)
@@ -146,7 +147,7 @@ type lab struct {
 	variant, downloadDir, deviceFile                           string
 	bootDir, imageFile, serial, target, hostIP, disk, cacheDir string
 	httpPort, tftpPort                                         int
-	noReboot                                                   bool
+	noReboot, noFlash                                          bool
 	flashTimeout                                               time.Duration
 
 	image  *image.Image
@@ -188,11 +189,13 @@ func (l *lab) fetch(ctx context.Context, bundle string) error {
 }
 
 func (l *lab) check() error {
-	if l.imageFile == "" {
-		return errors.New("--image is required")
-	}
-	if err := l.checkRescue(); err != nil {
-		return err
+	if !l.noFlash {
+		if l.imageFile == "" {
+			return errors.New("--image is required")
+		}
+		if err := l.checkRescue(); err != nil {
+			return err
+		}
 	}
 	if err := l.useSaved(); err != nil {
 		return err
@@ -229,12 +232,14 @@ func (l *lab) serve(ctx context.Context, work func(context.Context) error) error
 	}
 	l.server = server.New(l.serial, l.bootDir, fmt.Sprintf("http://%s:%d", l.hostIP, l.httpPort))
 
-	if l.imageFile, err = l.resolve(ctx, l.imageFile, source.Image); err != nil {
-		return fmt.Errorf("--image: %w", err)
-	}
-	log.Printf("image: unpacking %s, this takes some minutes the first time", l.imageFile)
-	if l.image, err = image.Prepare(l.imageFile, l.cacheDir); err != nil {
-		return err
+	if !l.noFlash {
+		if l.imageFile, err = l.resolve(ctx, l.imageFile, source.Image); err != nil {
+			return fmt.Errorf("--image: %w", err)
+		}
+		log.Printf("image: unpacking %s, this takes some minutes the first time", l.imageFile)
+		if l.image, err = image.Prepare(l.imageFile, l.cacheDir); err != nil {
+			return err
+		}
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -301,13 +306,30 @@ func (l *lab) flashAfter(ctx context.Context, restart func(context.Context) erro
 	return nil
 }
 
+// checkDevice replaces flash if the system on the SD card is tested as it is.
+func (l *lab) checkDevice(ctx context.Context) error {
+	state, err := l.device.State(ctx)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(state.Serial, l.serial) {
+		return fmt.Errorf("%s has serial %s, not %s: nothing was changed", l.target, state.Serial, l.serial)
+	}
+	log.Printf("test: not flashing, device runs from slot %s", state.Slot)
+	return nil
+}
+
 func (l *lab) test(ctx context.Context, bundle string, names []string, timeout time.Duration) error {
 	t := abtest.Test{Device: l.device, BundleURL: l.server.ServeBundle(bundle), Poll: 5 * time.Second}
 	var failed []string
 	for _, name := range names {
 		log.Printf("test: === %s", name)
-		// Without a clean device the other scenarios can't give a meaningful result.
-		if err := l.flash(ctx); err != nil {
+		// Without the right device the other scenarios can't give a meaningful result.
+		prepare := l.flash
+		if l.noFlash {
+			prepare = l.checkDevice
+		}
+		if err := prepare(ctx); err != nil {
 			return err
 		}
 		testCtx, cancel := context.WithTimeout(ctx, timeout)

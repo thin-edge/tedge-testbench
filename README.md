@@ -103,6 +103,10 @@ bin/ab-lab test \
 This updates from the latest release to the build of pull request 45. The exit code is 0 if all
 scenarios pass.
 
+To save time while trying things out, add `--no-flash`. It tests the system that is on the SD card
+now, from the slot that is active, and doesn't use `--image`. Leftovers of earlier tests can change
+the result, so don't use it for a final check.
+
 | Scenario | What happens | Passes if |
 | --- | --- | --- |
 | `update` | Installs the bundle, then restarts once more | The other slot is active, also after the extra restart |

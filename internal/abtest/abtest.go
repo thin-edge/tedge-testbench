@@ -22,7 +22,7 @@ type Device interface {
 	UpdateStatus(ctx context.Context, id string) (device.Update, error)
 }
 
-// Test runs one scenario on a freshly flashed device.
+// Test runs one scenario, normally on a freshly flashed device.
 type Test struct {
 	Device    Device
 	BundleURL string
@@ -38,6 +38,11 @@ var Scenarios = map[string]func(Test, context.Context) error{
 
 // Update expects a good update to switch the slot and to stay after one more restart.
 func (t Test) Update(ctx context.Context) error {
+	// Left behind if a rollback test was interrupted and the card was not flashed since.
+	_, err := t.Device.Run(ctx, `if [ "$(tedge config get c8y.url 2>/dev/null)" = `+noCloud+` ]; then tedge config unset c8y.url; fi`)
+	if err != nil {
+		return err
+	}
 	before, after, final, _, err := t.install(ctx)
 	if err != nil {
 		return err
@@ -62,12 +67,20 @@ func (t Test) Update(ctx context.Context) error {
 	return nil
 }
 
+// noCloud is a cloud address that never exists.
+const noCloud = "ab-lab.invalid"
+
 // Rollback expects an update to be undone when the device can't reach its cloud afterwards. The
 // cloud address does not exist, so the health check in the new slot fails.
 func (t Test) Rollback(ctx context.Context) error {
-	if _, err := t.Device.Run(ctx, "tedge config set c8y.url ab-lab.invalid"); err != nil {
+	old, err := t.Device.Run(ctx, "tedge config get c8y.url 2>/dev/null || true")
+	if err != nil {
 		return err
 	}
+	if _, err := t.Device.Run(ctx, "tedge config set c8y.url "+noCloud); err != nil {
+		return err
+	}
+	defer t.restoreCloud(ctx, old)
 	before, after, final, slots, err := t.install(ctx)
 	if err != nil {
 		return err
@@ -83,6 +96,17 @@ func (t Test) Rollback(ctx context.Context) error {
 		return fmt.Errorf("the device never ran the new slot, so nothing was rolled back: %s", final.Reason)
 	}
 	return nil
+}
+
+// restoreCloud puts the cloud address back, for tests that go on without flashing.
+func (t Test) restoreCloud(ctx context.Context, old string) {
+	script := "tedge config unset c8y.url"
+	if old != "" && old != noCloud {
+		script = "tedge config set c8y.url '" + old + "'"
+	}
+	if _, err := t.Device.Run(ctx, script); err != nil {
+		log.Printf("test: the cloud address on the device is still %s: %v", noCloud, err)
+	}
 }
 
 // install runs an update to its end. slots holds every slot that was seen running meanwhile.

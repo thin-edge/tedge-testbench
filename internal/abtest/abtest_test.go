@@ -20,9 +20,14 @@ type fakeDevice struct {
 	steps       []step
 	afterReboot string
 	now         step
+	cloud       string // what the device answers to every script
+	scripts     []string
 }
 
-func (f *fakeDevice) Run(context.Context, string) (string, error) { return "", nil }
+func (f *fakeDevice) Run(_ context.Context, script string) (string, error) {
+	f.scripts = append(f.scripts, script)
+	return f.cloud, nil
+}
 
 func (f *fakeDevice) State(context.Context) (device.State, error) {
 	f.now = f.steps[0]
@@ -81,5 +86,21 @@ func TestScenarios(t *testing.T) {
 				t.Errorf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestRollbackPutsTheCloudAddressBack(t *testing.T) {
+	for old, want := range map[string]string{
+		"":               "tedge config unset c8y.url",
+		noCloud:          "tedge config unset c8y.url",
+		"example.c8y.io": "tedge config set c8y.url 'example.c8y.io'",
+	} {
+		d := &fakeDevice{cloud: old, steps: []step{{slot: "A"}, {slot: "B"}, {slot: "A", status: "failed"}}}
+		if err := (Test{Device: d, Poll: time.Millisecond}).Rollback(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := d.scripts[len(d.scripts)-1]; got != want {
+			t.Errorf("old address %q: last command = %q, want %q", old, got, want)
+		}
 	}
 }
