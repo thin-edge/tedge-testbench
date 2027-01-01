@@ -117,6 +117,9 @@ After this, `flash` and `test` work with `--target sim` as with a real device.
 - Use the architecture of your computer: `arm64` on a Mac with Apple silicon, `amd64` on most others. Then the
   device runs at almost full speed. The other one works, but is many times slower. On Linux, your user needs
   access to `/dev/kvm`.
+- An `amd64` device has only one processor core. With more (`--qemu-cpus`), its UEFI firmware rarely hangs at
+  a restart, and the test then fails although the image is fine. A device that exists already keeps its
+  number: change `cpus` in `targets.yaml`, then stop and start it.
 - The device goes on running after a command. `bin/testbench stop sim` shuts it down and
   `bin/testbench start sim` starts it again, for example after a restart of your computer.
 - Root can log in with your own SSH keys (`~/.ssh/id_*.pub` and the ones in your SSH agent). `start` shows the
@@ -206,7 +209,8 @@ None of them depends on timing:
 - If the device does not come back within 5 minutes, `testbench` switches it off and on. The scenario fails
   then, even if the device comes back, because in the field someone would have to do the same.
 - `no-system` fails with the Debian images of tedge-rugix-image up to release 20261208.1734. Without a root file
-  system, they wait in a shell of the initramfs. The kernel option `panic=10` makes them restart instead.
+  system, they wait in a shell of the initramfs. Newer builds restart instead
+  ([fix](https://github.com/thin-edge/tedge-rugix-image/pull/95)).
 
 Images with tiny-edge instead of thin-edge.io work too, and need no connection to Cumulocity.
 `testbench` runs the handler script that `firmware.handler` in `/etc/tiny-edge/tiny-edge.conf` names, for

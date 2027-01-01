@@ -43,6 +43,9 @@ func (l *lab) setupQEMU(ctx context.Context, config qemu.Config) error {
 	if err := config.Check(); err != nil {
 		return err
 	}
+	if config.CPUs == 0 {
+		config.CPUs = qemu.DefaultCPUs(config.Arch)
+	}
 	id := make([]byte, 4)
 	rand.Read(id)
 	serial := "qemu-" + hex.EncodeToString(id)

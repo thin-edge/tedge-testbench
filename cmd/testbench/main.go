@@ -141,7 +141,7 @@ func run(ctx context.Context, args []string) error {
 		flags.IntVar(&simulated.Port, "qemu-port", 0, "port on this computer for SSH to the simulated device (default: the first free one from 2201)")
 		flags.IntVar(&simulated.Memory, "qemu-memory", 2048, "memory of the simulated device in MB")
 		flags.IntVar(&simulated.Disk, "qemu-disk", 16, "size of the disk of the simulated device in GB")
-		flags.IntVar(&simulated.CPUs, "qemu-cpus", 4, "processor cores of the simulated device")
+		flags.IntVar(&simulated.CPUs, "qemu-cpus", 0, "processor cores of the simulated device (default: 4, or 1 for amd64)")
 	} else {
 		flags.BoolVar(&l.noReboot, "no-reboot", false, "don't restart the device over SSH, someone switches it on by hand")
 	}
