@@ -75,7 +75,7 @@ EOF
 chmod +x "$WORK/bin/ssh"
 
 HOME="$WORK" PATH="$WORK/bin:$PATH" bin/testbench setup --yes --image "$WORK/image.img.gz" --device pi@localhost --target emulated --targets-file "$WORK/targets.yaml" \
-    --host-ip 10.0.2.2 --http-port "$HTTP" --tftp-port "$TFTP" --cache-dir "$WORK/cache" --flash-timeout 65s &
+    --host-ip 10.0.2.2 --http-port "$HTTP" --tftp-port "$TFTP" --cache-dir "$WORK/cache" --flash-timeout 3m &
 HOST_PID=$!
 
 fetch() { curl -sSf --max-time 10 "tftp://127.0.0.1:$TFTP/23456789/$1" -o "$WORK/$1"; }
@@ -88,12 +88,15 @@ done
 fetch rescue.cpio.gz
 cat "$CACHE/net.cpio.gz" "$WORK/rescue.cpio.gz" >"$WORK/initrd"
 
+# Linux calls a USB adapter usb0 instead of eth0 if its MAC address is a locally administered one, which
+# is the default of newer QEMU versions.
+#
 # QEMU resets the board as soon as a program opens the watchdog, instead of counting down, so the
 # driver is left out. The driver also restarts the board, so the emulator is stopped from here.
 qemu-system-aarch64 -M raspi3b -display none -serial stdio \
     -kernel "$CACHE/kernel8.img" -dtb "$WORK/pi.dtb" -initrd "$WORK/initrd" \
     -append "$(cat "$WORK/cmdline.txt") earlycon=pl011,mmio32,0x3f201000 keep_bootcon console=tty1 printk.devkmsg=on initcall_blacklist=bcm2835_wdt_driver_init rdinit=/emu/init dwc_otg.fiq_enable=0 dwc_otg.fiq_fsm_enable=0" \
-    -drive "file=$WORK/card.img,format=raw,if=sd" -netdev user,id=net -device usb-net,netdev=net \
+    -drive "file=$WORK/card.img,format=raw,if=sd" -netdev user,id=net -device usb-net,netdev=net,mac=40:54:00:12:34:57 \
     </dev/null >"$CACHE/console.log" 2>&1 &
 PI_PID=$!
 
