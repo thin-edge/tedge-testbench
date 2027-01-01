@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -35,7 +36,8 @@ const usage = `Usage:
       Flash the image before each scenario, then run it. Scenarios: update, rollback,
       and for images with tiny-edge also fallback. Default: update and rollback.
       With --no-flash, test the system that is on the SD card now. With --cloud, connect the
-      device to Cumulocity and send the update from there (scenario update only).
+      device to Cumulocity and send the updates from there. Scenarios: damaged, unreachable
+      and update. Default: all three.
   ab-lab fetch --image SOURCE --bundle SOURCE --variant NAME
       Only download, and print the paths.
 
@@ -106,7 +108,7 @@ func run(ctx context.Context, args []string) error {
 		flags.BoolVar(&l.cloud.use, "cloud", false, "send the update from Cumulocity, with the session in C8Y_HOST, C8Y_TOKEN or C8Y_USER and C8Y_PASSWORD")
 		flags.StringVar(&l.cloud.version, "bundle-version", "", "version of the new image for --cloud (default: read from a RAUC bundle, made up for others)")
 		flags.BoolVar(&l.cloud.noUpload, "no-upload", false, "with --cloud, let the device fetch the bundle from this computer instead of Cumulocity")
-		flags.DurationVar(&testTimeout, "test-timeout", testTimeout, "time limit for each scenario")
+		flags.DurationVar(&testTimeout, "test-timeout", testTimeout, "time limit for each scenario, 1h with --cloud")
 	}
 	flags.Parse(args)
 	l.bootDir = *bootDir
@@ -131,19 +133,22 @@ func run(ctx context.Context, args []string) error {
 	if bundle == "" {
 		return errors.New("--bundle is required")
 	}
-	names := flags.Args()
-	if len(names) == 0 {
-		names = []string{"update", "rollback"}
-		if l.cloud.use {
-			names = names[:1]
+	names, known := []string{"update", "rollback"}, abtest.Names()
+	if l.cloud.use {
+		names, known = abtest.CloudNames, abtest.CloudNames
+		// The agents wait up to 15 minutes before they give up a new system.
+		set := false
+		flags.Visit(func(f *flag.Flag) { set = set || f.Name == "test-timeout" })
+		if !set {
+			testTimeout = time.Hour
 		}
 	}
-	if l.cloud.use && !slices.Equal(names, []string{"update"}) {
-		return errors.New("--cloud only works with the scenario update")
+	if flags.NArg() > 0 {
+		names = flags.Args()
 	}
 	for _, name := range names {
-		if !slices.Contains(abtest.Names(), name) {
-			return fmt.Errorf("unknown scenario %q", name)
+		if !slices.Contains(known, name) {
+			return fmt.Errorf("unknown scenario %q, use one of: %s", name, strings.Join(known, ", "))
 		}
 	}
 	var err error
@@ -353,35 +358,65 @@ func (l *lab) flashAfter(ctx context.Context, restart func(context.Context) erro
 	return nil
 }
 
-// prepareCloud uploads the bundle and returns the function that runs a scenario through Cumulocity.
-func (l *lab) prepareCloud(ctx context.Context, t *abtest.Test, bundle string) (func(context.Context, string) error, func(), error) {
-	c, version := l.cloud.client, l.cloud.version
-	if version == "" {
-		var err error
-		if version, err = image.BundleVersion(bundle); err != nil {
+// prepareCloud offers the bundles and returns the function that runs a scenario through Cumulocity.
+func (l *lab) prepareCloud(ctx context.Context, t abtest.Test, bundle string, names []string) (run func(context.Context, string) error, cleanUp func(), err error) {
+	c := l.cloud.client
+	ct := abtest.CloudTest{Test: t, Cloud: c, Version: l.cloud.version}
+	if ct.Version == "" {
+		if ct.Version, err = image.BundleVersion(bundle); err != nil {
 			return nil, nil, err
 		}
 	}
-	if version == "" {
-		version = "ab-lab-" + time.Now().Format("20060102.150405")
+	if ct.Version == "" {
+		ct.Version = "ab-lab-" + time.Now().Format("20060102.150405")
 	}
-	cleanUp := func() {}
-	if !l.cloud.noUpload {
-		log.Printf("cloud: uploading %s to %s", bundle, c.Host())
-		id, address, err := c.UploadBinary(ctx, bundle)
+	var undo []func()
+	cleanUp = func() {
+		for _, f := range undo {
+			f()
+		}
+	}
+	defer func() {
 		if err != nil {
-			return nil, nil, err
+			cleanUp()
 		}
-		t.BundleURL = address
-		cleanUp = func() {
+	}()
+	offer := func(file string) (string, error) {
+		if l.cloud.noUpload {
+			return l.server.ServeBundle(file), nil
+		}
+		log.Printf("cloud: uploading %s to %s", file, c.Host())
+		id, address, err := c.UploadBinary(ctx, file)
+		if err != nil {
+			return "", err
+		}
+		undo = append(undo, func() {
 			// Also after Ctrl-C
 			if err := c.DeleteBinary(context.Background(), id); err != nil {
 				log.Printf("cloud: can't delete the uploaded bundle %s: %v", id, err)
 			}
+		})
+		return address, nil
+	}
+	if slices.ContainsFunc(names, func(name string) bool { return name != "damaged" }) {
+		if ct.BundleURL, err = offer(bundle); err != nil {
+			return nil, nil, err
 		}
 	}
-	run := func(ctx context.Context, _ string) error { return t.CloudUpdate(ctx, c, version) }
-	return run, cleanUp, nil
+	if slices.Contains(names, "damaged") {
+		if err = os.MkdirAll(l.cacheDir, 0o755); err != nil {
+			return nil, nil, err
+		}
+		file := filepath.Join(l.cacheDir, "damaged-"+filepath.Base(bundle))
+		undo = append(undo, func() { os.Remove(file) }) // Written again by the next test
+		if err = image.Damage(bundle, file); err != nil {
+			return nil, nil, err
+		}
+		if ct.DamagedURL, err = offer(file); err != nil {
+			return nil, nil, err
+		}
+	}
+	return ct.Run, cleanUp, nil
 }
 
 // checkDevice replaces flash if the system on the SD card is tested as it is.
@@ -401,7 +436,7 @@ func (l *lab) test(ctx context.Context, bundle string, names []string, timeout t
 	t := abtest.Test{Device: l.device, BundleURL: l.server.ServeBundle(bundle), Poll: 5 * time.Second}
 	run := t.Run
 	if l.cloud.use {
-		cloudRun, cleanUp, err := l.prepareCloud(ctx, &t, bundle)
+		cloudRun, cleanUp, err := l.prepareCloud(ctx, t, bundle, names)
 		if err != nil {
 			return err
 		}

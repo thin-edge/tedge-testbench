@@ -40,8 +40,8 @@ type Server struct {
 	rawImage string
 	failures int
 	finished chan flash.Result
-	bundle   string
-	asked    bool // the device asked for the bundle
+	bundles  map[string]string // by file name
+	asked    string            // the device asked for the bundle
 }
 
 // New returns a server for the Raspberry Pi with the given serial number.
@@ -86,7 +86,10 @@ func (s *Server) Disarm() {
 func (s *Server) ServeBundle(file string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.bundle = file
+	if s.bundles == nil {
+		s.bundles = map[string]string{}
+	}
+	s.bundles[filepath.Base(file)] = file
 	return s.hostURL + "/bundle/" + filepath.Base(file)
 }
 
@@ -177,17 +180,18 @@ func (s *Server) getImage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getBundle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	bundle := s.bundle
-	first := !s.asked
-	s.asked = true
+	name := r.PathValue("name")
+	bundle := s.bundles[name]
+	first := s.asked != name
+	s.asked = name
 	s.mu.Unlock()
-	if bundle == "" || r.PathValue("name") != filepath.Base(bundle) {
+	if bundle == "" {
 		http.NotFound(w, r)
 		return
 	}
 	// RAUC reads a bundle in many small parts.
 	if first {
-		log.Printf("bundle: the device downloads %s", filepath.Base(bundle))
+		log.Printf("bundle: the device downloads %s", name)
 	}
 	serveFile(w, r, bundle)
 }

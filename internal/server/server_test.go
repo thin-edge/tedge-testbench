@@ -175,7 +175,9 @@ func TestBundleSupportsRanges(t *testing.T) {
 	if err := os.WriteFile(file, []byte("0123456789"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	req, _ := http.NewRequest(http.MethodGet, f.ServeBundle(file), nil)
+	address := f.ServeBundle(file)
+	f.ServeBundle(file + "-other") // The first one stays available
+	req, _ := http.NewRequest(http.MethodGet, address, nil)
 	req.Header.Set("Range", "bytes=2-4")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

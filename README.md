@@ -138,12 +138,27 @@ tiny-edge. This tests the agents too:
 1. `ab-lab` uploads the bundle to your tenant.
 2. It registers the device and connects it.
 3. It creates a firmware operation and waits until the agent reports the end of it.
-4. It checks the active slot, the version that Cumulocity shows, and that the slot stays after a restart.
+4. It checks the active slot and what Cumulocity shows, and that the slot stays after a restart.
+
+| Scenario | What goes wrong | Passes if |
+| --- | --- | --- |
+| `damaged` | The bundle has a wrong byte in every 4 KiB, but a valid signature. | The operation fails and the device never leaves the old slot. |
+| `unreachable` | The new slot looks for Cumulocity at an address that does not exist. | The new slot runs, the device goes back to the old slot by itself, and the operation fails. |
+| `update` | Nothing. | The new slot stays and Cumulocity shows the new version. |
+
+All three use the same image and bundle, and nothing depends on timing. For `unreachable`, `ab-lab`
+changes the address before the update. The running agent reads it only when it starts, so the change
+takes effect in the new slot. Once the device is back in the old slot, `ab-lab` sets the right address
+again, and the agent can report the failure.
 
 ```sh
 set-session        # go-c8y-cli, or set C8Y_HOST, C8Y_USER and C8Y_PASSWORD
-bin/ab-lab test --cloud --image FILE --bundle FILE update
+bin/ab-lab test --cloud --image FILE --bundle FILE          # all three
+bin/ab-lab test --cloud --image FILE --bundle FILE update   # only one
 ```
+
+`unreachable` takes the longest, because the agents wait for a while before they give up: tiny-edge
+15 minutes, thin-edge.io 5 to 10 minutes. The time limit for each scenario is one hour.
 
 - The tenant needs the Cumulocity certificate authority, and your user the rights to register devices,
   create operations and upload files.
@@ -154,7 +169,9 @@ bin/ab-lab test --cloud --image FILE --bundle FILE update
 - `--no-upload` saves the upload: the device gets the address of your computer instead.
 - tiny-edge refuses the version that it already runs, so image and bundle need different versions.
   `ab-lab` reads the version from RAUC bundles. For others, set `--bundle-version`.
-- Only the scenario `update` works with `--cloud` so far.
+- `damaged` also passes if updates never work on the device, so look at it together with
+  `update`.
+- None of these scenarios has run on a tenant or a real device yet.
 
 ### Images and bundles
 

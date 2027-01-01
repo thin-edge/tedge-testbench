@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,7 +21,14 @@ func local(t *testing.T, fakes map[string]string) *Device {
 			t.Fatal(err)
 		}
 	}
-	return &Device{Target: "ignored", SSH: []string{"sh", "-c", `PATH="` + dir + `:$PATH" exec sh -s`}}
+	for _, name := range []string{"awk", "cat", "id", "jq", "sh", "sleep", "sudo", "tail", "tr"} {
+		if path, err := exec.LookPath(name); err == nil && fakes[name] == "" {
+			if err := os.Symlink(path, filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return &Device{Target: "ignored", SSH: []string{"sh", "-c", `PATH="` + dir + `" exec sh -s`}}
 }
 
 func TestReadsSlotOfEachUpdateTool(t *testing.T) {

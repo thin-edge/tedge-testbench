@@ -35,53 +35,61 @@ type agent struct {
 	logs     string // script that prints the logs of an operation
 }
 
-// CloudUpdate sends the update as a user would, from Cumulocity, and leaves everything on the device
-// to its agent. version must be the one in the new image, if the agent checks that.
-func (t Test) CloudUpdate(ctx context.Context, c Cloud, version string) error {
-	before, err := t.Device.State(ctx)
+// CloudTest sends the update as a user would, from Cumulocity, and leaves everything on the device
+// to its agent.
+type CloudTest struct {
+	Test
+	Cloud Cloud
+	// Version must be the one in the new image, if the agent checks that.
+	Version string
+	// DamagedURL is the address of a copy of the bundle that can't be installed.
+	DamagedURL string
+}
+
+// CloudNames lists the scenarios of CloudTest. update is the last one, because it leaves a version
+// on the device that some agents refuse to install again.
+var CloudNames = []string{"damaged", "unreachable", "update"}
+
+// Run runs one scenario of CloudNames.
+func (t CloudTest) Run(ctx context.Context, name string) error {
+	// Left behind if a test was interrupted and the card was not flashed since.
+	if _, err := t.Device.Run(ctx, t.repairAddress()); err != nil {
+		return err
+	}
+	switch name {
+	case "update":
+		return t.update(ctx)
+	case "damaged":
+		return t.damaged(ctx)
+	case "unreachable":
+		return t.unreachable(ctx)
+	}
+	return fmt.Errorf("scenario %q is not available with Cumulocity", name)
+}
+
+// update expects the new version to run, to stay, and to be shown in Cumulocity.
+func (t CloudTest) update(ctx context.Context) error {
+	s, err := t.prepare(ctx)
 	if err != nil {
 		return err
 	}
-	if err := t.waitForClock(ctx); err != nil {
-		return err
-	}
-	a, err := t.connect(ctx, c, before.Serial)
+	end, err := t.install(ctx, s, t.BundleURL, nil)
 	if err != nil {
 		return err
 	}
-	if a.version != "" && a.version == version {
-		return fmt.Errorf("the device already runs version %s, and %s refuses to install the same one: use a bundle with another version", version, a.name)
+	if end.op.Status == "FAILED" {
+		return t.failure(ctx, s, end, "the operation failed: %s", end.op.FailureReason)
 	}
-	d, err := t.waitForSupport(ctx, c, a)
-	if err != nil {
+	after := end.state
+	if after.Slot == s.before.Slot {
+		return t.failure(ctx, s, end, "the operation is successful, but the device still runs from slot %s", s.before.Slot)
+	}
+	if err := t.waitForVersion(ctx, s.agent); err != nil {
 		return err
 	}
-	if err := c.CancelOld(ctx, d.ID); err != nil {
-		return err
-	}
-	op, err := c.Update(ctx, d.ID, cloud.Firmware{Name: a.firmware, Version: version, URL: t.BundleURL})
-	if err != nil {
-		return err
-	}
-	log.Printf("cloud: operation %s asks %s for version %s", op.ID, a.id, version)
-	after, err := t.follow(ctx, c, a, op, before)
-	if err != nil {
-		t.showAgentLog(ctx, a, op.ID)
-		return err
-	}
-	if after.Slot == before.Slot {
-		t.showAgentLog(ctx, a, op.ID)
-		return fmt.Errorf("the operation is successful, but the device still runs from slot %s", before.Slot)
-	}
-	if err := t.waitForVersion(ctx, c, a, version); err != nil {
-		return err
-	}
-	log.Printf("test: slot %s is active, checking that it stays after a restart (%d times)", after.Slot, a.restarts)
-	for state := after; a.restarts > 0; a.restarts-- {
-		if err := t.Device.Reboot(ctx); err != nil {
-			return err
-		}
-		if state, err = t.Device.WaitForBoot(ctx, state.BootID, t.Poll); err != nil {
+	log.Printf("test: slot %s is active, checking that it stays after a restart (%d times)", after.Slot, s.agent.restarts)
+	for state := after; s.agent.restarts > 0; s.agent.restarts-- {
+		if state, err = t.restart(ctx, state); err != nil {
 			return err
 		}
 		if state.Slot != after.Slot {
@@ -89,6 +97,211 @@ func (t Test) CloudUpdate(ctx context.Context, c Cloud, version string) error {
 		}
 	}
 	return nil
+}
+
+// damaged expects the device to refuse a bundle with errors and to stay as it is.
+func (t CloudTest) damaged(ctx context.Context) error {
+	s, err := t.prepare(ctx)
+	if err != nil {
+		return err
+	}
+	end, err := t.install(ctx, s, t.DamagedURL, nil)
+	if err != nil {
+		return err
+	}
+	if end.slots > 1 {
+		return t.failure(ctx, s, end, "the device started the new slot, although the bundle is damaged")
+	}
+	return t.checkOldSystem(ctx, s, end)
+}
+
+// unreachable expects the device to go back to the old slot, because Cumulocity can't be reached
+// from the new one. The wrong address is written before the update. Nothing reads it before the next
+// start, which is the one from the new slot, so the old system can still do the update.
+func (t CloudTest) unreachable(ctx context.Context) error {
+	s, err := t.prepare(ctx)
+	if err != nil {
+		return err
+	}
+	// Also after a timeout or Ctrl-C
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if _, err := t.Device.Run(ctx, t.repairAddress()); err != nil {
+			log.Printf("test: the device may still have the wrong address %s for Cumulocity: %v", noCloud, err)
+		}
+	}()
+	log.Printf("test: the new slot will look for Cumulocity at %s", noCloud)
+	if _, err := t.Device.Run(ctx, breakAddress); err != nil {
+		return err
+	}
+	address, back := "", false
+	end, err := t.install(ctx, s, t.BundleURL, func(ctx context.Context, now device.State) error {
+		if now.Slot != s.before.Slot {
+			if address == noCloud {
+				return nil
+			}
+			found, err := t.Device.Run(ctx, readAddress)
+			if err == nil {
+				address = found
+			}
+			return err
+		}
+		if now.BootID == s.before.BootID {
+			return nil // Not restarted yet
+		}
+		if !back {
+			back = true
+			log.Printf("test: device is back in slot %s, giving it the right address again", now.Slot)
+		}
+		// Repeated until the operation ends, as the agent may reconnect at the same time.
+		_, err := t.Device.Run(ctx, t.repairAddress()+reconnect)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	// Without these checks, an update that failed for another reason would pass.
+	if end.slots < 2 {
+		return t.failure(ctx, s, end, "the device never ran the new slot, so nothing was rolled back: %s", end.op.FailureReason)
+	}
+	if address != noCloud {
+		return t.failure(ctx, s, end, "the new slot used the address %q, so Cumulocity was not unreachable", address)
+	}
+	return t.checkOldSystem(ctx, s, end)
+}
+
+// breakAddress sets an address that does not exist, without a restart of anything. mosquitto has its
+// own copy of it.
+const breakAddress = `set -e
+if command -v tedge >/dev/null; then
+    tedge config set c8y.url ` + noCloud + ` >&2
+    bridge=/etc/tedge/mosquitto-conf/c8y-bridge.conf
+    if [ -f $bridge ]; then
+        changed=$(sed 's/^address .*/address ` + noCloud + `:8883/' $bridge)
+        printf '%s\n' "$changed" >$bridge
+    fi
+elif [ -x /usr/libexec/tiny-edge-start ]; then
+    echo ` + noCloud + ` >/data/c8y-url
+else
+    echo "the image does not keep the address of Cumulocity in /data/c8y-url" >&2
+    exit 1
+fi
+sync`
+
+const readAddress = `if command -v tedge >/dev/null; then tedge config get c8y.url; else cat /data/c8y-url; fi`
+
+// repairAddress undoes breakAddress. It changes nothing if the address is not the wrong one.
+func (t CloudTest) repairAddress() string {
+	return fmt.Sprintf(`host=%s
+if command -v tedge >/dev/null; then
+    if [ "$(tedge config get c8y.url 2>/dev/null)" = %[2]s ]; then
+        tedge config set c8y.url "$host" >&2 || exit 1
+        tedge reconnect c8y >&2 || true
+    fi
+elif [ "$(cat /data/c8y-url 2>/dev/null)" = %[2]s ]; then
+    echo "$host" >/data/c8y-url || exit 1
+    systemctl restart tiny-edge || exit 1
+fi
+`, device.Quote(t.Cloud.Host()), noCloud)
+}
+
+// reconnect is for thin-edge.io only, tiny-edge tries again by itself.
+const reconnect = `if command -v tedge >/dev/null; then
+    tedge connect c8y --test >&2 || tedge reconnect c8y >&2
+fi`
+
+// session is a connected device that is ready for an update.
+type session struct {
+	before device.State
+	agent  agent
+	id     string // in Cumulocity
+	shown  string // version in Cumulocity before the update
+}
+
+func (t CloudTest) prepare(ctx context.Context) (s session, err error) {
+	if s.before, err = t.Device.State(ctx); err != nil {
+		return
+	}
+	if err = t.waitForClock(ctx); err != nil {
+		return
+	}
+	if s.agent, err = t.connect(ctx, t.Cloud, s.before.Serial); err != nil {
+		return
+	}
+	if s.agent.version != "" && s.agent.version == t.Version {
+		err = fmt.Errorf("the device already runs version %s, and %s refuses to install the same one: use a bundle with another version", t.Version, s.agent.name)
+		return
+	}
+	d, err := t.waitForSupport(ctx, t.Cloud, s.agent)
+	if err != nil {
+		return
+	}
+	s.id, s.shown = d.ID, d.Firmware.Version
+	err = t.Cloud.CancelOld(ctx, d.ID)
+	return
+}
+
+// outcome is how an operation ended.
+type outcome struct {
+	op    cloud.Operation
+	state device.State
+	slots int // number of slots that were seen running
+}
+
+// install asks for the update and follows it to its end. watch gets every state of the device.
+func (t CloudTest) install(ctx context.Context, s session, address string, watch func(context.Context, device.State) error) (outcome, error) {
+	op, err := t.Cloud.Update(ctx, s.id, cloud.Firmware{Name: s.agent.firmware, Version: t.Version, URL: address})
+	if err != nil {
+		return outcome{}, err
+	}
+	log.Printf("cloud: operation %s asks %s for version %s", op.ID, s.agent.id, t.Version)
+	end, err := t.follow(ctx, op, s.before, watch)
+	if err != nil {
+		t.showAgentLog(ctx, s.agent, op.ID)
+	}
+	return end, err
+}
+
+// failure shows the log of the agent and returns the error.
+func (t CloudTest) failure(ctx context.Context, s session, end outcome, format string, args ...any) error {
+	t.showAgentLog(ctx, s.agent, end.op.ID)
+	return fmt.Errorf(format, args...)
+}
+
+// checkOldSystem expects a failed operation and an unchanged device.
+func (t CloudTest) checkOldSystem(ctx context.Context, s session, end outcome) error {
+	if end.op.Status != "FAILED" {
+		return t.failure(ctx, s, end, "the update should have failed, but the operation is %s", end.op.Status)
+	}
+	log.Printf("cloud: the operation failed as expected, Cumulocity shows the reason %q", end.op.FailureReason)
+	if end.state.Slot != s.before.Slot {
+		return t.failure(ctx, s, end, "the device runs from slot %s after the failed update, expected %s", end.state.Slot, s.before.Slot)
+	}
+	log.Printf("test: slot %s is active, checking that it still starts", end.state.Slot)
+	state, err := t.restart(ctx, end.state)
+	if err != nil {
+		return err
+	}
+	if state.Slot != s.before.Slot {
+		return fmt.Errorf("the device runs from slot %s after a restart, expected %s", state.Slot, s.before.Slot)
+	}
+	d, err := t.Cloud.Device(ctx, s.agent.id)
+	if err != nil {
+		return err
+	}
+	// The version can be shown before, if an earlier test installed it.
+	if d != nil && d.Firmware.Version == t.Version && s.shown != t.Version {
+		return fmt.Errorf("Cumulocity shows version %s, but the update failed", t.Version)
+	}
+	return nil
+}
+
+func (t CloudTest) restart(ctx context.Context, from device.State) (device.State, error) {
+	if err := t.Device.Reboot(ctx); err != nil {
+		return device.State{}, err
+	}
+	return t.Device.WaitForBoot(ctx, from.BootID, t.Poll)
 }
 
 // waitForClock waits for the time from the network. A Raspberry Pi may start with a time that is
@@ -246,10 +459,10 @@ func (t Test) waitForSupport(ctx context.Context, c Cloud, a agent) (d *cloud.De
 }
 
 // waitForVersion checks what a user sees in Cumulocity.
-func (t Test) waitForVersion(ctx context.Context, c Cloud, a agent, version string) error {
-	shown := ""
+func (t CloudTest) waitForVersion(ctx context.Context, a agent) error {
+	shown, version := "", t.Version
 	err := t.waitFor(ctx, time.Minute, "Cumulocity does not show the new version", func(ctx context.Context) (bool, error) {
-		d, err := c.Device(ctx, a.id)
+		d, err := t.Cloud.Device(ctx, a.id)
 		if err != nil || d == nil {
 			return false, err
 		}
@@ -263,31 +476,40 @@ func (t Test) waitForVersion(ctx context.Context, c Cloud, a agent, version stri
 	return nil
 }
 
-// follow waits for the end of the operation and returns the state of the device then.
-func (t Test) follow(ctx context.Context, c Cloud, a agent, op cloud.Operation, before device.State) (device.State, error) {
-	status, slot := "", before.Slot
-	var last error
+// follow waits for the end of the operation.
+func (t CloudTest) follow(ctx context.Context, op cloud.Operation, before device.State, watch func(context.Context, device.State) error) (end outcome, err error) {
+	slot := before.Slot
+	seen := map[string]bool{slot: true}
+	end.op = op
+	status := ""
+	var last, lastWatch error
 	for {
-		if state, err := t.Device.State(ctx); err == nil && state.Slot != slot {
-			slot = state.Slot
-			log.Printf("test: device now runs from slot %s", slot)
+		// The device is away while it restarts, so its errors don't count.
+		if state, err := t.Device.State(ctx); err == nil {
+			if state.Slot != slot {
+				slot = state.Slot
+				seen[slot] = true
+				log.Printf("test: device now runs from slot %s", slot)
+			}
+			if watch != nil {
+				lastWatch = watch(ctx, state)
+			}
 		}
-		now, err := c.Operation(ctx, op.ID)
+		now, err := t.Cloud.Operation(ctx, op.ID)
 		if last = err; err == nil {
 			if now.Status != status {
 				status = now.Status
 				log.Printf("cloud: operation is %s", status)
 			}
-			switch status {
-			case "SUCCESSFUL":
-				return t.Device.WaitForBoot(ctx, "", t.Poll)
-			case "FAILED":
-				return device.State{}, fmt.Errorf("the operation failed: %s", now.FailureReason)
+			if status == "SUCCESSFUL" || status == "FAILED" {
+				end.op, end.slots = now, len(seen)
+				end.state, err = t.Device.WaitForBoot(ctx, "", t.Poll)
+				return end, err
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return device.State{}, errors.Join(fmt.Errorf("the operation did not finish in time, last status %q", status), last)
+			return end, errors.Join(fmt.Errorf("the operation did not finish in time, last status %q", status), last, lastWatch)
 		case <-time.After(t.Poll):
 		}
 	}
