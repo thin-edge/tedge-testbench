@@ -206,7 +206,8 @@ None of them depends on timing:
 - If the device does not come back within 5 minutes, `testbench` switches it off and on. The scenario fails
   then, even if the device comes back, because in the field someone would have to do the same.
 - `no-system` fails with the Debian images of tedge-rugix-image up to release 20261208.1734. Without a root file
-  system, they wait in a shell of the initramfs. The kernel option `panic=10` makes them restart instead.
+  system, they wait in a shell of the initramfs. Newer builds restart instead
+  ([fix](https://github.com/thin-edge/tedge-rugix-image/pull/95)).
 
 Images with tiny-edge instead of thin-edge.io work too, and need no connection to Cumulocity.
 `testbench` runs the handler script that `firmware.handler` in `/etc/tiny-edge/tiny-edge.conf` names, for
