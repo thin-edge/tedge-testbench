@@ -52,10 +52,13 @@ while True:
             text += x
             if x != "}":
                 continue
-            command, text = json.loads(text)["execute"], ""
+            try:
+                command, text = json.loads(text)["execute"], ""
+            except ValueError:
+                continue # The end of an inner object
             say({"event": "SOMETHING"})
             say({"return": {}})
-            if command == "quit" or command == "system_powerdown" and not os.path.exists("hangs"):
+            if command in ("quit", "set-action") or command == "system_powerdown" and not os.path.exists("hangs"):
                 os.remove("qmp.sock")
                 sys.exit()
     except OSError:
@@ -94,6 +97,33 @@ func TestFlashStartAndStop(t *testing.T) {
 	}
 	if err := m.Stop(ctx); err != nil || m.Running() {
 		t.Errorf("stop: %v", err)
+	}
+}
+
+func TestChangesTheDiskOnlyWhileTheDeviceIsOff(t *testing.T) {
+	m := fake(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := os.WriteFile("../bin/qemu-io", []byte("#!/bin/sh\necho \"$4\" >wiped; echo wrote 512/512 bytes\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Flash(ctx, "../image.img"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, "key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Wipe(ctx, 1024, 512); err == nil {
+		t.Error("the disk of a running device was changed")
+	}
+	if err := m.StopAtRestart(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Wipe(ctx, 1024, 512); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile("wiped"); string(got) != "write -z 1024 512\n" {
+		t.Errorf("command = %q", got)
 	}
 }
 

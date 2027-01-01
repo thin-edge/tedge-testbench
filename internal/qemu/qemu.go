@@ -274,7 +274,7 @@ func (m *Machine) Cut(ctx context.Context) error {
 	if !m.Running() {
 		return nil
 	}
-	if err := m.command("quit"); err != nil {
+	if err := m.command("quit", ""); err != nil {
 		return err
 	}
 	return m.waitOff(ctx)
@@ -285,7 +285,7 @@ func (m *Machine) Stop(ctx context.Context) error {
 	if !m.Running() {
 		return nil
 	}
-	if err := m.command("system_powerdown"); err != nil {
+	if err := m.command("system_powerdown", ""); err != nil {
 		return err
 	}
 	if m.waitOff(ctx) == nil {
@@ -307,15 +307,41 @@ func (m *Machine) waitOff(ctx context.Context) error {
 	return nil
 }
 
-// command uses the control protocol of QEMU, QMP.
-func (m *Machine) command(name string) error {
+// StopAtRestart lets a running device switch off instead of restarting, and waits for that.
+func (m *Machine) StopAtRestart(ctx context.Context) error {
+	if err := m.command("set-action", `,"arguments":{"reboot":"shutdown"}`); err != nil {
+		return err
+	}
+	return m.waitOff(ctx)
+}
+
+// Wipe overwrites a part of the disk with zeros. The device must be off.
+func (m *Machine) Wipe(ctx context.Context, offset, length int64) error {
+	if m.Running() {
+		return errors.New("the device is running")
+	}
+	out, err := exec.CommandContext(ctx, "qemu-io", "-f", "qcow2", "-c", fmt.Sprintf("write -z %d %d", offset, length),
+		m.file("disk.qcow2")).CombinedOutput()
+	// Older versions end with success after an error.
+	if err != nil || !bytes.Contains(out, []byte("wrote ")) {
+		return fmt.Errorf("change the disk: %v: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
+// command uses the control protocol of QEMU, QMP. arguments is the rest of the JSON object.
+func (m *Machine) command(name, arguments string) error {
 	conn, answers, err := m.connect()
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 	for _, command := range []string{"qmp_capabilities", name} {
-		if _, err := fmt.Fprintf(conn, `{"execute":%q}`, command); err != nil {
+		rest := ""
+		if command == name {
+			rest = arguments
+		}
+		if _, err := fmt.Fprintf(conn, `{"execute":%q%s}`, command, rest); err != nil {
 			return fmt.Errorf("control QEMU: %w", err)
 		}
 		for {

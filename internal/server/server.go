@@ -184,13 +184,13 @@ func (s *Server) getImage(w http.ResponseWriter, r *http.Request) {
 // hold stops a download at a certain point.
 type hold struct {
 	left    int64
-	reached chan struct{}
+	reached chan error
 }
 
 // HoldBundles lets the device download the given number of bytes, and then nothing more until it closes the
 // connection. The channel is closed at that point. Later downloads are complete again.
-func (s *Server) HoldBundles(bytes int64) <-chan struct{} {
-	h := &hold{left: bytes, reached: make(chan struct{})}
+func (s *Server) HoldBundles(bytes int64) <-chan error {
+	h := &hold{left: bytes, reached: make(chan error)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.hold = h

@@ -31,19 +31,28 @@ type Test struct {
 	// Poll is the pause between two looks at the device.
 	Poll time.Duration
 	// HoldDownload stops the next download of the bundle halfway and closes the channel at that point.
-	HoldDownload func() (<-chan struct{}, error)
+	HoldDownload func() (<-chan error, error)
 	// CutPower switches the device off at once and then on again. Only simulated devices have it.
 	CutPower func(context.Context) error
+	// WipeAtRestart waits until the device restarts, overwrites a part of its disk before it starts again,
+	// and returns without waiting for the system. Only simulated devices have it.
+	WipeAtRestart func(ctx context.Context, offset, length int64) error
 }
 
-// PowerCut is the scenario that needs Test.CutPower.
-const PowerCut = "power-cut"
+// These scenarios need a simulated device.
+const (
+	PowerCut = "power-cut"
+	NoKernel = "no-kernel"
+	NoSystem = "no-system"
+)
 
 // Scenarios are for devices with thin-edge.io, which runs the update as if the cloud asked for it.
 var Scenarios = map[string]func(Test, context.Context) error{
 	"update":   Test.Update,
 	"rollback": Test.Rollback,
 	PowerCut:   Test.PowerCut,
+	NoKernel:   Test.NoKernel,
+	NoSystem:   Test.NoSystem,
 }
 
 // Update expects a good update to switch the slot and to stay after one more restart.
@@ -100,18 +109,8 @@ func (t Test) PowerCut(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for waiting := true; waiting; {
-		select {
-		case <-held:
-			waiting = false
-		case <-time.After(t.Poll):
-			if u, err := t.Device.UpdateStatus(ctx, id); err == nil && ended(u) {
-				t.showLog(ctx, id)
-				return fmt.Errorf("the update ended as %q before the power was cut: %s", u.Status, u.Reason)
-			}
-		case <-ctx.Done():
-			return errors.New("the device did not download half of the bundle in time")
-		}
+	if err := t.waitUntil(ctx, id, held, "half of the download"); err != nil {
+		return err
 	}
 	time.Sleep(settle)
 	log.Printf("test: half of the bundle is downloaded, cutting the power")
