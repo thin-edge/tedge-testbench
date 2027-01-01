@@ -31,10 +31,13 @@ def restart(n, spare):
     say(f'HANG at restart {n} spare={spare}, ssh works: {boot_id() == old}')
     print(run('uptime; ps axfww | tail -60; systemctl list-jobs; journalctl -b --no-pager | tail -80; tedge mqtt sub --retained-only --duration 2s "te/device/main///cmd/#"', 60)[1])
     sys.exit(1)
-end, n = time.time() + float(sys.argv[2]) * 60, 0
+end, n = time.time() + float(sys.argv[1]) * 60, 0
 while time.time() < end:
-    code, out = run(f'curl -sf {sys.argv[1]} | rugix-ctrl update install --insecure-skip-bundle-verification --reboot no -', 300)
-    if code: say('install failed', out[-1500:]); sys.exit(2)
-    n += 1; restart(n, True)
-    n += 1; restart(n, False)
+    old = boot_id(); run('sysctl -qw kernel.sysrq=1; systemctl reboot', 20); n += 1; t = time.time()
+    while True:
+        new = boot_id()
+        if new and new != old: break
+        if time.time() - t > 240: say(f'HANG at restart {n}'); sys.exit(1)
+        time.sleep(1)
+    if time.time() - t > 40: say(f'slow restart {n}: {time.time()-t:.0f} s')
 say(f'PASS {n} restarts')
