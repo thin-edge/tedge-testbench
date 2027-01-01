@@ -61,6 +61,9 @@ var platforms = map[string]platform{
 
 // Check tells if this computer can run such a device.
 func (c Config) Check() error {
+	if c.CPUs < 0 {
+		return fmt.Errorf("a device can't have %d processor cores", c.CPUs)
+	}
 	p, ok := platforms[c.Arch]
 	if !ok {
 		return fmt.Errorf("unknown architecture %q, use arm64 or amd64", c.Arch)
@@ -72,6 +75,15 @@ func (c Config) Check() error {
 	}
 	_, _, err := p.findFirmware()
 	return err
+}
+
+// DefaultCPUs is 1 for amd64. With more cores, the UEFI firmware rarely hangs after a restart: it waits
+// up to 71 minutes for a core that did not start.
+func DefaultCPUs(arch string) int {
+	if arch == "amd64" {
+		return 1
+	}
+	return 4
 }
 
 func (p platform) findFirmware() (code, vars string, err error) {
