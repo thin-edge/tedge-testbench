@@ -15,6 +15,7 @@ import (
 
 	"github.com/thin-edge/tedge-testbench/internal/device"
 	"github.com/thin-edge/tedge-testbench/internal/discover"
+	"github.com/thin-edge/tedge-testbench/internal/qemu"
 	"github.com/thin-edge/tedge-testbench/internal/targets"
 )
 
@@ -40,6 +41,16 @@ func (l *lab) useTarget(ctx context.Context) error {
 	l.serial, l.target = t.Serial, t.Login()
 	if l.variant == "" {
 		l.variant = t.Variant
+	}
+	if l.qemu = machine(t); l.qemu != nil {
+		if err := l.qemu.Check(); err != nil {
+			return err
+		}
+		l.hostIP = qemu.HostIP
+		if l.noFlash {
+			return l.startQEMU(ctx)
+		}
+		return nil
 	}
 	log.Printf("target: %s, serial %s, address %s", l.name, t.Serial, t.Address)
 	if t.Host == "" && !l.noFlash {
@@ -138,7 +149,12 @@ func (l *lab) rememberHost() error {
 func (l *lab) newDevice() *device.Device {
 	d := device.New(l.target)
 	l.target = d.Target
-	d.Expected, d.Locate = l.serial, l.locate
+	d.Expected = l.serial
+	if l.qemu != nil {
+		withPort(d, l.qemu.Port)
+		return d
+	}
+	d.Locate = l.locate
 	return d
 }
 
@@ -235,7 +251,7 @@ func showTargets(file, name string) error {
 			{"Name", name}, {"Model", t.Model}, {"Serial number", t.Serial}, {"Memory", t.Info.Memory},
 			{"Storage", t.Info.Storage}, {"System", t.Info.OS}, {"Architecture", t.Info.Arch},
 			{"Update tool", t.Info.Updater}, {"Agent", t.Info.Agent}, {"MAC address", t.Info.MAC},
-			{"Login", t.Login()}, {"Network start", networkStart(t)}, {"Variant", t.Variant},
+			{"Login", login(t)}, {"Network start", networkStart(t)}, {"Variant", t.Variant},
 		} {
 			if line[1] != "" {
 				fmt.Fprintf(w, "%s\t%s\n", line[0], line[1])
@@ -246,7 +262,7 @@ func showTargets(file, name string) error {
 	fmt.Fprintln(w, "NAME\tMODEL\tMEMORY\tSTORAGE\tSYSTEM\tUPDATES\tLOGIN\tNETWORK START")
 	for _, name := range list.Names() {
 		t := list[name]
-		cells := []string{name, targets.ShortModel(t.Model), t.Info.Memory, t.Info.Storage, t.Info.OS, t.Info.Updater, t.Login(), networkStart(t)}
+		cells := []string{name, targets.ShortModel(t.Model), t.Info.Memory, t.Info.Storage, t.Info.OS, t.Info.Updater, login(t), networkStart(t)}
 		for i, cell := range cells {
 			if cell == "" {
 				cells[i] = "-"
@@ -257,8 +273,17 @@ func showTargets(file, name string) error {
 	return w.Flush()
 }
 
+func login(t targets.Target) string {
+	if t.QEMU != nil {
+		return fmt.Sprintf("%s port %d", t.Login(), t.QEMU.Port)
+	}
+	return t.Login()
+}
+
 func networkStart(t targets.Target) string {
 	switch {
+	case t.QEMU != nil:
+		return "not needed"
 	case t.Host != "":
 		return "from " + t.Host
 	case t.Model != "" && !device.Supported(t.Model):

@@ -46,3 +46,32 @@ jobs:
       - name: Show the console of the emulated device
         if: failure()
         run: cat build/emulator/console.log
+
+  simulated-device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf
+          sudo chmod 666 /dev/kvm
+          ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+      - run: go build -o bin/testbench ./cmd/testbench
+      - name: Update a simulated device
+        run: |
+          bin/testbench setup --qemu amd64 --target sim --variant tedge-debian-12-efi-amd64
+          bin/testbench test --target sim \
+            --image thin-edge/tedge-rugix-image@release:20261104.2250 \
+            --bundle thin-edge/tedge-rugix-image@release:20261208.1734 update
+          bin/testbench targets sim
+          bin/testbench stop sim
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Show the console of the simulated device
+        if: failure()
+        run: cat build/qemu/*/console.log build/qemu/*/qemu.log

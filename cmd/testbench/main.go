@@ -1,4 +1,4 @@
-// Command testbench flashes a Raspberry Pi 4 or 5 over the network and tests A/B updates on it.
+// Command testbench flashes real and simulated devices and tests A/B updates on them.
 package main
 
 import (
@@ -20,6 +20,7 @@ import (
 	"github.com/thin-edge/tedge-testbench/internal/device"
 	"github.com/thin-edge/tedge-testbench/internal/discover"
 	"github.com/thin-edge/tedge-testbench/internal/image"
+	"github.com/thin-edge/tedge-testbench/internal/qemu"
 	"github.com/thin-edge/tedge-testbench/internal/rescue"
 	"github.com/thin-edge/tedge-testbench/internal/server"
 	"github.com/thin-edge/tedge-testbench/internal/source"
@@ -31,6 +32,11 @@ const usage = `Usage:
   testbench setup --device USER@ADDRESS [--target NAME] [--image SOURCE] [options]
       Prepare a Raspberry Pi once: change its bootloader settings, write the first image and
       add the device to the list of targets.
+  testbench setup --qemu arm64|amd64 [--target NAME] [--image SOURCE] [options]
+      Add a simulated device to the list of targets, and write the first image to its disk.
+  testbench start [NAME]
+  testbench stop [NAME]
+      Switch a simulated device on or off.
   testbench discover [--network NETWORK] [--user USER]
       Search the network for devices that accept a login over SSH, add them to the list of
       targets and update the addresses of known ones.
@@ -97,6 +103,11 @@ func run(ctx context.Context, args []string) error {
 		}
 		return runDiscover(ctx, *file, user, network)
 	}
+	if command == "start" || command == "stop" {
+		file := flags.String("targets-file", targetsFile, "file with the list of targets")
+		flags.Parse(args)
+		return switchQEMU(ctx, *file, flags.Arg(0), command == "start")
+	}
 	if command != "setup" && command != "flash" && command != "test" && command != "fetch" {
 		return fmt.Errorf("unknown command %q\n\n%s", command, usage)
 	}
@@ -118,9 +129,15 @@ func run(ctx context.Context, args []string) error {
 	bundle := ""
 	testTimeout := 30 * time.Minute
 	imageUser, yes := "root", false
+	var simulated qemu.Config
 	if command == "setup" {
 		flags.StringVar(&imageUser, "image-user", imageUser, "user for logging in to the new image")
 		flags.BoolVar(&yes, "yes", false, "don't ask before changing the device")
+		flags.StringVar(&simulated.Arch, "qemu", "", "add a simulated device with this processor: arm64 or amd64")
+		flags.IntVar(&simulated.Port, "qemu-port", 0, "port on this computer for SSH to the simulated device (default: the first free one from 2201)")
+		flags.IntVar(&simulated.Memory, "qemu-memory", 2048, "memory of the simulated device in MB")
+		flags.IntVar(&simulated.Disk, "qemu-disk", 16, "size of the disk of the simulated device in GB")
+		flags.IntVar(&simulated.CPUs, "qemu-cpus", 4, "processor cores of the simulated device")
 	} else {
 		flags.BoolVar(&l.noReboot, "no-reboot", false, "don't restart the device over SSH, someone switches it on by hand")
 	}
@@ -142,6 +159,9 @@ func run(ctx context.Context, args []string) error {
 	if command == "setup" {
 		if flags.NArg() > 0 {
 			return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+		}
+		if simulated.Arch != "" {
+			return l.setupQEMU(ctx, simulated)
 		}
 		return l.setup(ctx, imageUser, yes)
 	}
@@ -207,6 +227,8 @@ type lab struct {
 		client        *cloud.Client
 	}
 
+	// qemu is set if the device is a simulated one.
+	qemu   *qemu.Machine
 	image  *image.Image
 	server *server.Server
 	device *device.Device
@@ -250,12 +272,14 @@ func (l *lab) check(ctx context.Context) error {
 		if l.imageFile == "" {
 			return errors.New("--image is required")
 		}
-		if err := l.checkRescue(); err != nil {
-			return err
-		}
 	}
 	if err := l.useTarget(ctx); err != nil {
 		return err
+	}
+	if !l.noFlash && l.qemu == nil {
+		if err := l.checkRescue(); err != nil {
+			return err
+		}
 	}
 	l.device = l.newDevice()
 	if l.hostIP == "" {
@@ -271,8 +295,11 @@ func (l *lab) check(ctx context.Context) error {
 // forgetFingerprint removes the old SSH fingerprint, so that a login by hand gives no warning about
 // a changed one. A failure doesn't matter for the tests.
 func (l *lab) forgetFingerprint(ctx context.Context) {
-	names, err := l.device.Names(ctx)
-	if err != nil {
+	var names []string
+	var err error
+	if l.qemu != nil {
+		names = []string{fmt.Sprintf("[%s]:%d", device.Host(l.target), l.qemu.Port)}
+	} else if names, err = l.device.Names(ctx); err != nil {
 		log.Printf("flash: can't read the host name, the old SSH fingerprint may be left: %v", err)
 		names = []string{device.Host(l.target)}
 	}
@@ -303,9 +330,11 @@ func (l *lab) serve(ctx context.Context, work func(context.Context) error) error
 	if err != nil {
 		return err
 	}
-	boot, err := net.ListenPacket("udp4", fmt.Sprintf(":%d", l.tftpPort))
-	if err != nil {
-		return fmt.Errorf("%w (on Linux, ports below 1024 need extra rights, see README.md)", err)
+	var boot net.PacketConn
+	if l.qemu == nil {
+		if boot, err = net.ListenPacket("udp4", fmt.Sprintf(":%d", l.tftpPort)); err != nil {
+			return fmt.Errorf("%w (on Linux, ports below 1024 need extra rights, see README.md)", err)
+		}
 	}
 	l.server = server.New(l.serial, l.bootDir, fmt.Sprintf("http://%s:%d", l.hostIP, l.httpPort))
 
@@ -332,6 +361,9 @@ func (l *lab) serve(ctx context.Context, work func(context.Context) error) error
 }
 
 func (l *lab) flash(ctx context.Context) error {
+	if l.qemu != nil {
+		return l.flashQEMU(ctx)
+	}
 	return l.flashAfter(ctx, l.restart)
 }
 

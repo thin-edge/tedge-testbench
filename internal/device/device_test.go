@@ -42,7 +42,7 @@ func TestReadsSlotOfEachUpdateTool(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			// This computer may be a Mac, without a device tree and /proc.
-			script := strings.NewReplacer("tr -d '\\0' </proc/device-tree/serial-number; echo", "echo serial",
+			script := strings.NewReplacer(serialScript, "echo serial",
 				"cat /proc/sys/kernel/random/boot_id", "echo boot").Replace(stateScript)
 			out, err := local(t, tc.fakes).Run(context.Background(), script)
 			if err != nil {
