@@ -297,6 +297,23 @@ bin/testbench test --cloud --image FILE --bundle FILE update   # only one
 
 `bin/testbench fetch` only downloads and prints the paths.
 
+### Disk space
+
+One version of an image takes about 4 GB: the download, the unpacked image and the bundle. `testbench` deletes
+the ones that were not used for the longest time, before it downloads or unpacks something and before each
+flash or test. It keeps these limits, and 0 switches one off:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--max-cache` | 40 | GB that `build/downloads` and `build/images` may use together |
+| `--min-free` | 5 | GB that stay free on the disk |
+
+- It never deletes what a running `testbench` uses, or the unpacked image that a simulated device needs. If
+  that alone is over a limit, it says so and goes on.
+- Your own image and bundle files are never deleted.
+- It only knows the simulated devices in `build/qemu` of the directory where it runs. Don't share
+  `--cache-dir` between directories with simulated devices.
+
 ## When the Pi hangs
 
 - **The Pi restarts by itself:** nothing to do. It asks `testbench` first at every start, so the next

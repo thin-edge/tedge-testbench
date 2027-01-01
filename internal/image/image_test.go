@@ -36,7 +36,7 @@ func TestUnpacksAndCaches(t *testing.T) {
 	content := bytes.Repeat([]byte("0123456789"), chunkSize/8)
 	write(t, path, gz(t, content))
 
-	img, err := Prepare(path, cache)
+	img, err := Prepare(path, cache, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestUnpacksAndCaches(t *testing.T) {
 	}
 
 	before, _ := os.Stat(img.Raw)
-	again, err := Prepare(path, cache)
+	again, err := Prepare(path, cache, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestRefusesTruncatedArchive(t *testing.T) {
 	packed := gz(t, bytes.Repeat([]byte("0123456789"), chunkSize/8))
 	write(t, path, packed[:len(packed)-20])
 	for range 2 {
-		if _, err := Prepare(path, filepath.Join(dir, "cache")); err == nil {
+		if _, err := Prepare(path, filepath.Join(dir, "cache"), nil); err == nil {
 			t.Fatal("a truncated image was accepted")
 		}
 	}

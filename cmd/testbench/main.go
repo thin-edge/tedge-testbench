@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/thin-edge/tedge-testbench/internal/abtest"
+	"github.com/thin-edge/tedge-testbench/internal/cache"
 	"github.com/thin-edge/tedge-testbench/internal/cloud"
 	"github.com/thin-edge/tedge-testbench/internal/device"
 	"github.com/thin-edge/tedge-testbench/internal/discover"
@@ -124,6 +125,8 @@ func run(ctx context.Context, args []string) error {
 	flags.StringVar(&l.hostIP, "host-ip", "", "address of this computer as set in TFTP_IP (default: found automatically)")
 	flags.StringVar(&l.disk, "disk", "/dev/mmcblk0", "disk to write on the device")
 	flags.StringVar(&l.cacheDir, "cache-dir", "build/images", "directory for unpacked images")
+	maxCache := flags.Int64("max-cache", 40, "GB that downloads and unpacked images may use together, the oldest are deleted first, 0 for no limit")
+	minFree := flags.Int64("min-free", 5, "GB to keep free on the disk by deleting downloads and unpacked images, 0 for no limit")
 	flags.IntVar(&l.httpPort, "http-port", 8069, "port for the image and the bundle")
 	flags.IntVar(&l.tftpPort, "tftp-port", 69, "port for the bootloader, a Raspberry Pi always uses 69")
 	flags.DurationVar(&l.flashTimeout, "flash-timeout", 20*time.Minute, "time limit for flashing, including the first boot")
@@ -154,6 +157,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	flags.Parse(args)
 	l.bootDir = *bootDir
+	l.cache = &cache.Cache{Downloads: l.downloadDir, Images: l.cacheDir, Machines: machinesDir, Max: *maxCache << 30, MinFree: *minFree << 30}
 	if command == "fetch" {
 		return l.fetch(ctx, bundle)
 	}
@@ -233,6 +237,7 @@ type lab struct {
 		client        *cloud.Client
 	}
 
+	cache *cache.Cache
 	// qemu is set if the device is a simulated one.
 	qemu   *qemu.Machine
 	image  *image.Image
@@ -247,10 +252,14 @@ func (l *lab) resolve(ctx context.Context, text string, kind source.Kind) (strin
 		return "", err
 	}
 	if !ok {
-		_, err := os.Stat(text)
-		return text, err
+		if _, err := os.Stat(text); err != nil {
+			return "", err
+		}
+		return text, l.cache.UseFile(text)
 	}
-	return source.NewGitHub(l.downloadDir).Fetch(ctx, ref, kind, l.variant)
+	github := source.NewGitHub(l.downloadDir)
+	github.Cache = l.cache
+	return github.Fetch(ctx, ref, kind, l.variant)
 }
 
 func (l *lab) fetch(ctx context.Context, bundle string) error {
@@ -349,10 +358,11 @@ func (l *lab) serve(ctx context.Context, work func(context.Context) error) error
 			return fmt.Errorf("--image: %w", err)
 		}
 		log.Printf("image: unpacking %s, this takes some minutes the first time", l.imageFile)
-		if l.image, err = image.Prepare(l.imageFile, l.cacheDir); err != nil {
+		if l.image, err = image.Prepare(l.imageFile, l.cacheDir, l.cache); err != nil {
 			return err
 		}
 	}
+	l.cache.MakeRoom(0)
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	go func() {

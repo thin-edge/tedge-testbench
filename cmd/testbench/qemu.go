@@ -24,12 +24,15 @@ import (
 // firstPort is the SSH port of the first simulated device on this computer.
 const firstPort = 2201
 
+// machinesDir has a directory for each simulated device.
+var machinesDir = filepath.Join("build", "qemu")
+
 // machine returns the simulated device of a target, or nil for a real one.
 func machine(t targets.Target) *qemu.Machine {
 	if t.QEMU == nil {
 		return nil
 	}
-	return &qemu.Machine{Config: *t.QEMU, Serial: t.Serial, Dir: filepath.Join("build", "qemu", t.Serial)}
+	return &qemu.Machine{Config: *t.QEMU, Serial: t.Serial, Dir: filepath.Join(machinesDir, t.Serial)}
 }
 
 // setupQEMU adds a simulated device to the list and flashes the first image, if there is one.

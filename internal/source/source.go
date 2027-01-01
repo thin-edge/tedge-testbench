@@ -17,6 +17,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/thin-edge/tedge-testbench/internal/cache"
 )
 
 // Kind is what to look for.
@@ -75,6 +77,8 @@ type GitHub struct {
 	Token string
 	// Dir keeps the downloads, so that the same file is fetched only once.
 	Dir string
+	// Cache makes room before a download.
+	Cache *cache.Cache
 }
 
 // NewGitHub takes the token from GH_TOKEN, GITHUB_TOKEN or the gh program.
@@ -155,9 +159,13 @@ func (g *GitHub) fromRelease(ctx context.Context, ref Ref, kind Kind, variant st
 		return "", err
 	}
 	dest := filepath.Join(g.Dir, ref.Repo, fmt.Sprintf("asset-%d", a.ID), filepath.Base(a.Name))
+	if err := g.Cache.UseDownload(filepath.Dir(dest)); err != nil {
+		return "", err
+	}
 	if info, err := os.Stat(dest); err == nil && info.Size() == a.Size {
 		return dest, nil
 	}
+	g.Cache.MakeRoom(a.Size)
 	log.Printf("github: downloading %s (%d MiB)", a.Name, a.Size>>20)
 	return dest, g.download(ctx, fmt.Sprintf("/repos/%s/releases/assets/%d", ref.Repo, a.ID), "application/octet-stream", dest)
 }
@@ -244,7 +252,9 @@ func (g *GitHub) fromRun(ctx context.Context, repo string, run int64, kind Kind,
 	var list struct {
 		Artifacts []struct {
 			asset
-			Expired bool `json:"expired"`
+			// Artifacts name their size differently from release files.
+			Size    int64 `json:"size_in_bytes"`
+			Expired bool  `json:"expired"`
 		} `json:"artifacts"`
 	}
 	if err := g.getJSON(ctx, fmt.Sprintf("/repos/%s/actions/runs/%d/artifacts?per_page=100", repo, run), &list); err != nil {
@@ -252,6 +262,7 @@ func (g *GitHub) fromRun(ctx context.Context, repo string, run int64, kind Kind,
 	}
 	var exact, mixed []asset
 	for _, a := range list.Artifacts {
+		a.asset.Size = a.Size
 		switch {
 		case a.Expired || !a.belongsTo(variant):
 		case kind.matches(a.Name):
@@ -271,19 +282,23 @@ func (g *GitHub) fromRun(ctx context.Context, repo string, run int64, kind Kind,
 	}
 
 	dir := filepath.Join(g.Dir, repo, fmt.Sprintf("artifact-%d", a.ID))
+	if err := g.Cache.UseDownload(dir); err != nil {
+		return "", err
+	}
 	archive := filepath.Join(dir, "artifact.zip")
 	if _, err := os.Stat(archive); err != nil {
+		g.Cache.MakeRoom(a.Size)
 		log.Printf("github: downloading %s from run %d", a.Name, run)
 		if err := g.download(ctx, fmt.Sprintf("/repos/%s/actions/artifacts/%d/zip", repo, a.ID), jsonType, archive); err != nil {
 			return "", err
 		}
 	}
-	return extract(archive, dir, kind)
+	return extract(archive, dir, kind, g.Cache)
 }
 
 // extract unpacks the only file of the kind. The name inside the archive decides nothing but the
 // last part of the path, so an archive can't write outside of dir.
-func extract(archive, dir string, kind Kind) (string, error) {
+func extract(archive, dir string, kind Kind, c *cache.Cache) (string, error) {
 	z, err := zip.OpenReader(archive)
 	if err != nil {
 		return "", fmt.Errorf("open %s: %w", archive, err)
@@ -310,6 +325,7 @@ func extract(archive, dir string, kind Kind) (string, error) {
 	if info, err := os.Stat(dest); err == nil && uint64(info.Size()) == found.UncompressedSize64 {
 		return dest, nil
 	}
+	c.MakeRoom(int64(found.UncompressedSize64))
 	src, err := found.Open()
 	if err != nil {
 		return "", err

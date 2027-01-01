@@ -17,6 +17,7 @@ import (
 
 	"github.com/ulikunitz/xz"
 
+	"github.com/thin-edge/tedge-testbench/internal/cache"
 	"github.com/thin-edge/tedge-testbench/internal/flash"
 )
 
@@ -35,8 +36,9 @@ func (i *Image) Job(disk string) flash.Job {
 }
 
 // Prepare unpacks the image (.bz2, .gz, .xz or raw) into the cache directory. A second call for an
-// unchanged image returns the cached result, because unpacking takes minutes.
-func Prepare(path, cacheDir string) (*Image, error) {
+// unchanged image returns the cached result, because unpacking takes minutes. The cache makes room
+// before, and may be nil.
+func Prepare(path, cacheDir string, c *cache.Cache) (*Image, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -49,12 +51,13 @@ func Prepare(path, cacheDir string) (*Image, error) {
 	base := filepath.Join(cacheDir, hex.EncodeToString(key[:8]))
 	rawPath, listPath := base+".img", base+".json"
 
+	if err := c.UseImage(listPath); err != nil {
+		return nil, err
+	}
 	if cached, err := load(rawPath, listPath); err == nil {
 		return cached, nil
 	}
-	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
-		return nil, err
-	}
+	c.MakeRoom(unpackedSize(path, info.Size()))
 
 	src, err := os.Open(path)
 	if err != nil {
@@ -131,6 +134,16 @@ func load(rawPath, listPath string) (*Image, error) {
 		return nil, errors.New("cached image has the wrong size")
 	}
 	return &img, nil
+}
+
+// unpackedSize is a guess, because most formats only tell the size at their end. The images of
+// tedge-rugix-image have about 4 times the size of their archive.
+func unpackedSize(path string, size int64) int64 {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".bz2", ".gz", ".xz":
+		return 5 * size
+	}
+	return size
 }
 
 func unpacker(path string, r io.Reader) (io.Reader, error) {
