@@ -9,8 +9,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cpus: [4, 1]
-        run: [1, 2, 3]
+        run: [1, 2]
+        setting:
+          - { name: base }
+          - { name: smm, machine: ",smm=off" }
+          - { name: hpet, machine: ",hpet=off" }
+          - { name: vga, extra: "-vga none" }
+          - { name: irqchip, machine: ",kernel-irqchip=split" }
+          - { name: cpu, cpu: ",-x2apic" }
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -21,4 +27,8 @@ jobs:
           sudo chmod 666 /dev/kvm
           lscpu | grep 'Model name'
           ls /usr/share/OVMF
-      - run: python3 scripts/reset.py ${{ matrix.cpus }} 8
+      - run: python3 scripts/reset.py 4 7 ${{ matrix.setting.name }}
+        env:
+          MACHINE: ${{ matrix.setting.machine }}
+          EXTRA: ${{ matrix.setting.extra }}
+          CPU: ${{ matrix.setting.cpu }}
