@@ -1,19 +1,21 @@
-name: Try tedge-rugix-image PR 95
+name: Debian 13 restart
 on:
   push:
     branches: [claude/try-image-pr-95]
 permissions:
   contents: read
 jobs:
-  no-system:
+  debian-13:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { variant: tedge-debian-12-efi-amd64, image: "release:20261208.1734" }
-          - { variant: tedge-debian-13-efi-amd64, image: "pr:95" }
+        image: ["release:20261208.1734", "pr:95"]
+        scenario: [update, no-system]
+        run: [1, 2, 3]
+        exclude:
+          - { image: "release:20261208.1734", scenario: no-system }
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -26,12 +28,18 @@ jobs:
           sudo chmod 666 /dev/kvm
           ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
       - run: go build -o bin/testbench ./cmd/testbench
+      - run: bin/testbench setup --qemu amd64 --target sim --variant tedge-debian-13-efi-amd64
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: |
-          bin/testbench setup --qemu amd64 --target sim --variant ${{ matrix.variant }}
-          bin/testbench test --target sim \
+          bin/testbench test --target sim --test-timeout ${{ matrix.scenario == 'update' && '14m' || '20m' }} \
             --image thin-edge/tedge-rugix-image@${{ matrix.image }} \
-            --bundle thin-edge/tedge-rugix-image@pr:95 no-system
+            --bundle thin-edge/tedge-rugix-image@pr:95 ${{ matrix.scenario }}
         env:
           GH_TOKEN: ${{ github.token }}
       - if: failure()
-        run: cat build/qemu/*/console.log
+        run: |
+          cat build/qemu/*/console.log
+          timeout 60 python3 scripts/hang.py || true
+          ssh -p 2201 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1 \
+            'uptime; cat /proc/cmdline; systemctl list-jobs; journalctl -b --no-pager | tail -150' || true
