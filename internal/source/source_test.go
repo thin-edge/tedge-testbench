@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/thin-edge/tedge-testbench/internal/cache"
 )
 
 func TestParseRef(t *testing.T) {
@@ -128,6 +130,26 @@ func TestPullRequestWithSeparateArtifacts(t *testing.T) {
 	}
 }
 
+func TestMakesRoomForAnArtifactBeforeTheDownload(t *testing.T) {
+	g, _ := github(t, map[string]string{
+		"/actions/runs/10/artifacts?per_page=100": `{"artifacts":[{"id":2,"name":"x_1.rugixb","size_in_bytes":600}]}`,
+	})
+	g.Cache = &cache.Cache{Downloads: g.Dir, Images: t.TempDir(), Max: 1000}
+	old := filepath.Join(g.Dir, "o", "r", "asset-1")
+	if err := os.MkdirAll(old, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "x_0.rugixb"), make([]byte, 500), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fetch(t, g, Ref{Kind: "run", Value: "10"}, Bundle, "x"); err == nil {
+		t.Fatal("the download should have failed")
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Error("the old download is still there")
+	}
+}
+
 // meta-tedge: a comment starts the build on the target branch, and one artifact holds all files.
 func TestPullRequestFoundThroughCommitStatus(t *testing.T) {
 	g, _ := github(t, map[string]string{
@@ -171,7 +193,7 @@ func TestRefusesAnUnsafeNameInAnArchive(t *testing.T) {
 	if err := os.WriteFile(archive, []byte(zipped(t, "dir/..x.rugixb")), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := extract(archive, t.TempDir(), Bundle); err == nil || !strings.Contains(err.Error(), "unsafe name") {
+	if _, err := extract(archive, t.TempDir(), Bundle, nil); err == nil || !strings.Contains(err.Error(), "unsafe name") {
 		t.Errorf("err = %v", err)
 	}
 }
