@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pin/tftp/v3"
 
@@ -190,4 +191,39 @@ func TestBundleSupportsRanges(t *testing.T) {
 	if code, _ := f.get(t, "/bundle/other"); code != http.StatusNotFound {
 		t.Errorf("other file: status %d", code)
 	}
+}
+
+func TestHoldsOnlyOneDownload(t *testing.T) {
+	f := start(t)
+	file := filepath.Join(t.TempDir(), "update.rugixb")
+	if err := os.WriteFile(file, []byte("0123456789"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	address := f.ServeBundle(file)
+	held := f.HoldBundles(4)
+	resp, err := http.Get(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 4)
+	if _, err := io.ReadFull(resp.Body, got); err != nil || string(got) != "0123" {
+		t.Errorf("got %q, %v", got, err)
+	}
+	select {
+	case <-held:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the download was not reported")
+	}
+	// The held download goes no further, but others are complete.
+	if code, body := f.get(t, "/bundle/update.rugixb"); code != http.StatusOK || body != "0123456789" {
+		t.Errorf("status %d, body %q", code, body)
+	}
+	rest := make(chan int, 1)
+	go func() { n, _ := resp.Body.Read(got); rest <- n }()
+	select {
+	case n := <-rest:
+		t.Errorf("the held download went on with %d bytes", n)
+	case <-time.After(50 * time.Millisecond):
+	}
+	resp.Body.Close()
 }
