@@ -12,7 +12,7 @@ It works with the RAUC, Mender and Rugix images of
 > **Status:** flashing works on a real Raspberry Pi and in an emulator.
 > `update` passed on a Raspberry Pi 4 with the Rugix image. `setup` and `rollback` have only run in tests
 > without a real Raspberry Pi. See [What to check first](#what-to-check-first).
-> Other boards and simulated devices are planned.
+> [Simulated devices](#simulated-devices) work too, in QEMU. Other boards are planned.
 
 ## How it works
 
@@ -97,6 +97,37 @@ Then run `testbench setup` without `--image` to check and save them, or give `--
 to every command.
 
 </details>
+
+## Simulated devices
+
+Without a board at hand, test on a virtual machine. It starts from an unchanged image, so the image has to
+start through UEFI, like the `efi` images of tedge-rugix-image. Images for a Raspberry Pi don't.
+
+Install QEMU first: `brew install qemu`, or on Debian and Ubuntu
+`sudo apt install qemu-utils qemu-system-arm qemu-efi-aarch64` (for amd64: `qemu-system-x86 ovmf`).
+
+```sh
+bin/testbench setup --qemu arm64 --target sim \
+    --variant tedge-debian-13-efi-arm64 \
+    --image thin-edge/tedge-rugix-image@release
+```
+
+After this, `flash` and `test` work with `--target sim` as with a real device.
+
+- Use the architecture of your computer: `arm64` on a Mac with Apple silicon, `amd64` on most others. Then the
+  device runs at almost full speed. The other one works, but is many times slower. On Linux, your user needs
+  access to `/dev/kvm`.
+- The device goes on running after a command. `bin/testbench stop sim` shuts it down and
+  `bin/testbench start sim` starts it again, for example after a restart of your computer.
+- Root can log in with your own SSH keys (`~/.ssh/id_*.pub` and the ones in your SSH agent). `start` shows the
+  command. They are handed over when the device starts, which needs systemd 252 or newer in the image.
+- The network of the device is private: it reaches your computer and the internet, but only its SSH port
+  can be reached, and only from your computer.
+- Its files are in `build/qemu/SERIAL`. `console.log` shows why a system doesn't start. The disk builds on the
+  unpacked image, so after `just clean-images` the device needs a new flash.
+- To remove it, stop it and delete its entry in `targets.yaml` and its directory.
+
+A simulated device doesn't test what belongs to the board: its bootloader, tryboot and the hardware watchdog.
 
 ## The list of targets
 

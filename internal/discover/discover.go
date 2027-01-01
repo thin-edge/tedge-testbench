@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/thin-edge/tedge-testbench/internal/device"
+	"github.com/thin-edge/tedge-testbench/internal/qemu"
 	"github.com/thin-edge/tedge-testbench/internal/targets"
 )
 
@@ -199,16 +200,20 @@ func onePerSerial(all []Found) []Found {
 // needs no tools. Not every kernel shows them, so the tools of Raspberry Pi OS are asked too. Other
 // boards have neither.
 const script = `PATH=$PATH:/usr/sbin:/sbin
-cd /proc/device-tree 2>/dev/null && [ -s serial-number ] || {
+if cd /proc/device-tree 2>/dev/null && [ -s serial-number ]; then
+    echo "serial=$(tr -d '\0' <serial-number)"
+    echo "model=$(tr -d '\0' <model)"
+elif [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" = "` + qemu.Vendor + `" ]; then
+    echo "serial=$(cat /sys/class/dmi/id/product_serial)"
+    echo "model=$(cat /sys/class/dmi/id/product_name)"
+else
     echo "no board with a serial number in its device tree" >&2
     exit 1
-}
+fi
 has() { command -v "$1" >/dev/null; }
-echo "serial=$(tr -d '\0' <serial-number)"
-echo "model=$(tr -d '\0' <model)"
 echo "name=$(cat /proc/sys/kernel/hostname)"
 echo "memory=$(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo)"
-echo "storage=$(cat /sys/block/mmcblk0/size 2>/dev/null)"
+echo "storage=$(cat /sys/block/mmcblk0/size 2>/dev/null || cat /sys/block/vda/size 2>/dev/null)"
 echo "os=$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | tr -d '"')"
 echo "arch=$(uname -m)"
 for i in wlan0 end0 eth0; do
@@ -245,9 +250,14 @@ var (
 
 // Login reads what a device tells about itself.
 func Login(ctx context.Context, user, address string) (Found, error) {
+	return Read(ctx, device.New(user+"@"+address))
+}
+
+// Read is like Login, for a device that is known already.
+func Read(ctx context.Context, d *device.Device) (Found, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	out, err := device.New(user+"@"+address).Run(ctx, script)
+	out, err := d.Run(ctx, script)
 	if err != nil {
 		return Found{}, err
 	}

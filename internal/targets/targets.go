@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/thin-edge/tedge-testbench/internal/qemu"
 )
 
 // Target is one device. The serial number identifies it, its address may change.
@@ -26,6 +28,8 @@ type Target struct {
 	Host string `yaml:"host,omitempty"`
 	// Variant is the default for --variant.
 	Variant string `yaml:"variant,omitempty"`
+	// QEMU is set for simulated devices.
+	QEMU *qemu.Config `yaml:"qemu,omitempty"`
 	// Info is replaced by every discover.
 	Info Info `yaml:"info,omitempty"`
 }
@@ -131,6 +135,14 @@ func (l List) BySerial(serial string) string {
 	return ""
 }
 
+// FreePort returns the first port from the given one that no simulated device uses.
+func (l List) FreePort(port int) int {
+	for slices.ContainsFunc(l.Names(), func(name string) bool { q := l[name].QEMU; return q != nil && q.Port == port }) {
+		port++
+	}
+	return port
+}
+
 // Choose returns the name to use. Without one, it takes the only device that is set up. Others are
 // never taken by default, because discover may have found them by chance.
 func (l List) Choose(name string) (string, error) {
@@ -142,7 +154,7 @@ func (l List) Choose(name string) (string, error) {
 	}
 	var ready []string
 	for _, n := range l.Names() {
-		if l[n].Host != "" {
+		if l[n].Host != "" || l[n].QEMU != nil {
 			ready = append(ready, n)
 		}
 	}

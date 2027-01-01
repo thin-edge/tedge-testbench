@@ -81,9 +81,16 @@ type State struct {
 	Slot   string
 }
 
+// serialScript prints the serial number. Simulated devices have no device tree.
+const serialScript = `if [ -s /proc/device-tree/serial-number ]; then
+    tr -d '\0' </proc/device-tree/serial-number; echo
+else
+    cat /sys/class/dmi/id/product_serial
+fi`
+
 // stateScript prints serial, boot id and slot. The slot is A or B for every update tool.
 const stateScript = `set -e
-tr -d '\0' </proc/device-tree/serial-number; echo
+` + serialScript + `
 cat /proc/sys/kernel/random/boot_id
 if command -v rugix-ctrl >/dev/null; then
     rugix-ctrl system info --json | jq -r .boot.activeGroup | tr '[:lower:]' '[:upper:]'
@@ -145,7 +152,7 @@ func (d *Device) state(ctx context.Context) (State, error) {
 
 // Serial reads the serial number. Unlike State it works on any Linux system on the device.
 func (d *Device) Serial(ctx context.Context) (string, error) {
-	return d.Run(ctx, `tr -d '\0' </proc/device-tree/serial-number`)
+	return d.Run(ctx, serialScript)
 }
 
 const rebootScript = "nohup sh -c 'sleep 1; reboot' >/dev/null 2>&1 &\n"

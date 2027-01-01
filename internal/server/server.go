@@ -55,9 +55,11 @@ func (s *Server) Run(ctx context.Context, httpListener net.Listener, tftpConn ne
 	boot := tftp.NewServer(s.readBootFile, nil)
 	errs := make(chan error, 2)
 	go func() { errs <- web.Serve(httpListener) }()
-	go func() { errs <- boot.Serve(tftpConn) }()
 	defer web.Close()
-	defer tftpConn.Close()
+	if tftpConn != nil {
+		go func() { errs <- boot.Serve(tftpConn) }()
+		defer tftpConn.Close()
+	}
 	select {
 	case <-ctx.Done():
 		return nil
