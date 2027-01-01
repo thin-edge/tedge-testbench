@@ -217,6 +217,9 @@ func showTargets(file string) error {
 		host := t.Host
 		if host == "" {
 			host = "not set up"
+			if t.Model != "" && !device.Supported(t.Model) {
+				host = "no support yet"
+			}
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", name, t.Model, t.Serial, t.Login(), host)
 	}

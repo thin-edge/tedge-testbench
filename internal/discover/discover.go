@@ -190,13 +190,26 @@ func onePerSerial(all []Found) []Found {
 	return kept
 }
 
-// script only reads. The bootloader settings are missing on other boards and on some images.
-const script = `set -e
-cd /proc/device-tree
+// script only reads. The settings of the bootloader are in memory, which needs no tools. Not every
+// kernel shows them, so the tools of Raspberry Pi OS are asked too. Other boards have neither.
+const script = `cd /proc/device-tree 2>/dev/null && [ -s serial-number ] || {
+    echo "no board with a serial number in its device tree" >&2
+    exit 1
+}
 tr -d '\0' <serial-number; echo
 tr -d '\0' <model; echo
 echo "$(ip -4 -o addr show scope global 2>/dev/null | awk '$2 ~ /^(eth|end)/ { sub("/.*", "", $4); print $4; exit }')"
-echo "$( (vcgencmd bootloader_config || rpi-eeprom-config) 2>/dev/null </dev/null | sed -n 's/^TFTP_IP=//p' | tail -n 1)"
+host() { tr -d '\0\r' | sed -n 's/^TFTP_IP=//p' | tail -n 1; }
+found=
+if [ -s aliases/blconfig ]; then
+    node=$(readlink -f "./$(tr -d '\0' <aliases/blconfig)")
+    for d in /sys/bus/nvmem/devices/*; do
+        [ "$(readlink -f "$d/of_node")" != "$node" ] || found=$(host <"$d/nvmem")
+    done
+fi
+[ -n "$found" ] || found=$(vcgencmd bootloader_config 2>/dev/null </dev/null | host)
+[ -n "$found" ] || found=$(rpi-eeprom-config 2>/dev/null </dev/null | host)
+echo "$found"
 echo .
 `
 

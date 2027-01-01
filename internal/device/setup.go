@@ -44,6 +44,9 @@ fi
 
 var supported = regexp.MustCompile(`^Raspberry Pi (Compute Module )?[45]`)
 
+// Supported tells if setup works for a model.
+func Supported(model string) bool { return supported.MatchString(model) }
+
 // Info reads what setup needs to know.
 func (d *Device) Info(ctx context.Context) (Info, error) {
 	out, err := d.Run(ctx, infoScript)
@@ -59,7 +62,7 @@ func parseInfo(out string) (Info, error) {
 		return Info{}, fmt.Errorf("unexpected answer from the device: %q", out)
 	}
 	info := Info{Model: lines[0], Serial: lines[1], BootID: lines[2], Address: lines[3], Bootloader: lines[4]}
-	if !supported.MatchString(info.Model) {
+	if !Supported(info.Model) {
 		return Info{}, fmt.Errorf("this is a %q, only Raspberry Pi 4 and 5 are supported", info.Model)
 	}
 	if info.Address == "" {

@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -101,5 +105,52 @@ func TestReadsTheAnswerOfADevice(t *testing.T) {
 		if _, err := parse(bad); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
+	}
+}
+
+func TestReadsTheHostFromEachSource(t *testing.T) {
+	const config = "[all]\nBOOT_ORDER=0xf12\nTFTP_IP=192.0.2.1\n"
+	for _, source := range []string{"memory", "vcgencmd", "rpi-eeprom-config", "none"} {
+		t.Run(source, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			files := map[string]string{"dt/serial-number": "abc\x00", "dt/model": "Raspberry Pi 4\x00"}
+			switch source {
+			case "none":
+			case "memory":
+				files["dt/aliases/blconfig"] = "/reserved/nvram@1\x00"
+				files["dt/reserved/nvram@1/reg"] = ""
+				files["nvmem/rmem0/nvmem"] = config + "\x00\x00"
+			default:
+				files["bin/"+source] = "#!/bin/sh\nprintf '" + config + "'\n"
+			}
+			for name, content := range files {
+				name = filepath.Join(dir, name)
+				if err := errors.Join(os.MkdirAll(filepath.Dir(name), 0o755), os.WriteFile(name, []byte(content), 0o755)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if source == "memory" {
+				if err := os.Symlink(filepath.Join(dir, "dt/reserved/nvram@1"), filepath.Join(dir, "nvmem/rmem0/of_node")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command("sh", "-c", strings.NewReplacer("/proc/device-tree", dir+"/dt", "/sys/bus/nvmem/devices", dir+"/nvmem").Replace(script))
+			cmd.Env = append(os.Environ(), "PATH="+dir+"/bin:"+os.Getenv("PATH"))
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := parse(strings.TrimSpace(string(out)))
+			want := "192.0.2.1"
+			if source == "none" {
+				want = ""
+			}
+			if err != nil || got.Host != want || got.Serial != "abc" {
+				t.Errorf("got %+v, %v", got, err)
+			}
+		})
 	}
 }

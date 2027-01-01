@@ -64,6 +64,9 @@ func TestMakesUpNames(t *testing.T) {
 		{"Raspberry Pi 4 Model B Rev 1.4", "100000001234ABCD", "rpi4-abcd"},
 		{"Raspberry Pi Compute Module 4 Rev 1.0", "12", "cm4-12"},
 		{"Raspberry Pi 5 Model B", "99abcd", "rpi5-99abcd"},
+		{"Raspberry Pi Model B Rev 2", "100e", "rpi1-100e"},
+		{"Raspberry Pi Zero 2 W Rev 1.0", "b412", "rpizero2-b412"},
+		{"Raspberry Pi 400 Rev 1.0", "1", "rpi400-1"},
 		{"StarFive VisionFive 2", "x-0001", "device-0001"},
 	} {
 		if got := l.NewName(tc.model, tc.serial); got != tc.want {
