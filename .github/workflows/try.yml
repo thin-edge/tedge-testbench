@@ -9,13 +9,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["release:20261208.1734", "pr:95"]
-        scenario: [update, no-system]
+        image: ["release:20261231.2330", "pr:95"]
         run: [1, 2, 3]
-        exclude:
-          - { image: "release:20261208.1734", scenario: no-system }
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -32,14 +29,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - run: |
-          bin/testbench test --target sim --test-timeout ${{ matrix.scenario == 'update' && '14m' || '20m' }} \
-            --image thin-edge/tedge-rugix-image@${{ matrix.image }} \
-            --bundle thin-edge/tedge-rugix-image@pr:95 ${{ matrix.scenario }}
+          bin/testbench flash --target sim --image thin-edge/tedge-rugix-image@${{ matrix.image }}
+          bin/testbench fetch --variant tedge-debian-13-efi-amd64 --bundle thin-edge/tedge-rugix-image@${{ matrix.image }}
+          bundle=$(find build/downloads -name '*.rugixb' | head -1)
+          python3 -m http.server 8070 --bind 127.0.0.1 --directory "$(dirname "$bundle")" > /dev/null 2>&1 &
+          sleep 1
+          python3 scripts/loop.py "http://10.0.2.2:8070/$(basename "$bundle")" 20
         env:
           GH_TOKEN: ${{ github.token }}
       - if: failure()
         run: |
           cat build/qemu/*/console.log
-          timeout 60 python3 scripts/hang.py || true
+          timeout 120 python3 scripts/hang.py || true
           ssh -p 2201 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1 \
-            'uptime; cat /proc/cmdline; systemctl list-jobs; journalctl -b --no-pager | tail -150' || true
+            'cat /proc/cmdline; journalctl --list-boots; journalctl -b -1 --no-pager | tail -150' || true

@@ -20,3 +20,5 @@ for i in range(2): print('cpus', q('human-monitor-command', **{'command-line': '
 shot('before')
 for key in 'w', 'l', 't':
     q('human-monitor-command', **{'command-line': f'sendkey alt-sysrq-{key}'}); time.sleep(3); shot('sysrq-' + key)
+q('system_reset')
+time.sleep(40)
