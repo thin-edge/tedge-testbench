@@ -41,14 +41,15 @@ func TestReadsSlotOfEachUpdateTool(t *testing.T) {
 		"mender": {map[string]string{"mender-update": "", "awk": `echo /dev/mmcblk0p3`}, "B"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// This computer has no device tree.
-			script := strings.Replace(stateScript, "tr -d '\\0' </proc/device-tree/serial-number; echo", "echo serial", 1)
+			// This computer may be a Mac, without a device tree and /proc.
+			script := strings.NewReplacer("tr -d '\\0' </proc/device-tree/serial-number; echo", "echo serial",
+				"cat /proc/sys/kernel/random/boot_id", "echo boot").Replace(stateScript)
 			out, err := local(t, tc.fakes).Run(context.Background(), script)
 			if err != nil {
 				t.Fatal(err)
 			}
 			lines := strings.Split(out, "\n")
-			if len(lines) != 3 || lines[0] != "serial" || lines[2] != tc.want {
+			if len(lines) != 3 || lines[0] != "serial" || lines[1] != "boot" || lines[2] != tc.want {
 				t.Errorf("output = %q, want slot %s", out, tc.want)
 			}
 		})
