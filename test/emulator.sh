@@ -74,7 +74,7 @@ esac
 EOF
 chmod +x "$WORK/bin/ssh"
 
-HOME="$WORK" PATH="$WORK/bin:$PATH" bin/testbench setup --yes --image "$WORK/image.img.gz" --device pi@localhost --device-file "$WORK/device.json" \
+HOME="$WORK" PATH="$WORK/bin:$PATH" bin/testbench setup --yes --image "$WORK/image.img.gz" --device pi@localhost --target emulated --targets-file "$WORK/targets.yaml" \
     --host-ip 10.0.2.2 --http-port "$HTTP" --tftp-port "$TFTP" --cache-dir "$WORK/cache" --flash-timeout 65s &
 HOST_PID=$!
 
@@ -109,6 +109,5 @@ cmp -n "$IMAGE_SIZE" "$WORK/image.img" "$WORK/card.img"
 tail -c "+$((IMAGE_SIZE + 1))" "$WORK/card.img" | head -c 16777216 | tr -d '\0' | wc -c | grep -qx ' *0'
 grep -q pi@localhost "$WORK/applied"
 grep -q '^TFTP_IP=10.0.2.2$' "$WORK/applied"
-grep -q '"device": "root@127.0.0.1"' "$WORK/device.json"
-grep -q "\"serial\": \"$SERIAL\"" "$WORK/device.json"
+bin/testbench targets --targets-file "$WORK/targets.yaml" | grep -Eq "^emulated .* $SERIAL +root@127.0.0.1 +10.0.2.2\$"
 echo "emulator test passed"

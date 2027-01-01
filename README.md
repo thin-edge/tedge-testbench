@@ -48,11 +48,12 @@ Releases of public repositories need no login.
 
 ## Set up the Raspberry Pi (once)
 
-Give the computer and the Pi fixed addresses in your router. Start the Pi with Raspberry Pi OS,
-connected by cable and with SSH turned on, then run:
+Give the computer a fixed address in your router, because the bootloader of the Pi stores it. The
+address of the Pi may change. Start the Pi with Raspberry Pi OS, connected by cable and with SSH
+turned on, then run:
 
 ```sh
-bin/testbench setup --device pi@raspberrypi.local \
+bin/testbench setup --device pi@raspberrypi.local --target rpi4 \
     --variant tedge-raspios-arm64-tryboot \
     --image thin-edge/tedge-rugix-image@release
 ```
@@ -61,13 +62,14 @@ This shows which device it found and asks before it changes anything. Then it
 
 1. stores the bootloader settings: network first, then SD card, and the address of your computer
 2. restarts the Pi and replaces **everything on its SD card** with the image
-3. waits for the new system and saves serial number and address in `device.json`, so the other
-   commands don't need them.
+3. waits for the new system and adds the Pi as `rpi4` to the [list of targets](#the-list-of-targets).
 
 SSH may ask for the password of the Pi twice. The user needs `sudo` without a password.
 
 - Without `--image`, only the settings change and the SD card stays as it is.
-- If the address of your computer changes, run `setup` again.
+- Without `--target`, `setup` makes up a name.
+- If the address of your computer changes, run `setup --target rpi4` again. This needs a system on the
+  Pi that can change the bootloader settings, such as Raspberry Pi OS.
 - `--image-user NAME` sets the user for the new image, if it is not root.
 
 `testbench` logs in to the image under test without a password prompt. Every flash gives
@@ -95,6 +97,39 @@ Then run `testbench setup` without `--image` to check and save them, or give `--
 to every command.
 
 </details>
+
+## The list of targets
+
+`targets.yaml` holds all devices. `flash` and `test` take one with `--target NAME`. Without it, they
+take the only device that is set up, and stop if there are several.
+
+```yaml
+targets:
+  rpi4:
+    model: Raspberry Pi 4 Model B Rev 1.4
+    serial: 10000000abcdef01
+    address: 192.168.1.20
+    host: 192.168.1.10                       # where the bootloader looks for testbench
+    variant: tedge-raspios-arm64-tryboot     # default for --variant
+```
+
+You can rename devices and change values in the file. Git ignores it.
+
+```sh
+bin/testbench discover    # search the network, add new devices, update the addresses of known ones
+bin/testbench targets     # show the list
+```
+
+`discover` tries an SSH login as root (or `--user`) at **every address** of your network that answers on
+port 22. It uses your SSH keys, never a password, and only reads from the devices. Other computers may
+log the failed login. Use it only in a network where that is fine, or limit it with `--network
+192.168.1.20/32`. It needs devices with a serial number in the device tree, like most Arm boards. Run
+`setup --target NAME` before you flash a new device, otherwise it does not start from the network.
+
+**Changed addresses:** the serial number identifies a device. If it does not answer at the saved address,
+or another device answers there, `testbench` searches the network the same way and saves the new address.
+This also works during a test, when a device is away for more than 90 seconds after a restart. A new
+system can get another address, even on the same device.
 
 ## Run the tests
 
@@ -218,6 +253,8 @@ hanging update needs a hand on the plug.
 
 ## Safety
 
+- `discover` only adds devices to the list. `flash` and `test` never pick a device by themselves that is
+  not set up.
 - `testbench` compares the serial number over SSH before it restarts a device, and the rescue system
   gets a job only for that serial number.
 - The image and bundle are served without a password while `testbench` runs. Use a network you trust.

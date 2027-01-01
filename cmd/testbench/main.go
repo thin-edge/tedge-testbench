@@ -18,6 +18,7 @@ import (
 	"github.com/thin-edge/tedge-testbench/internal/abtest"
 	"github.com/thin-edge/tedge-testbench/internal/cloud"
 	"github.com/thin-edge/tedge-testbench/internal/device"
+	"github.com/thin-edge/tedge-testbench/internal/discover"
 	"github.com/thin-edge/tedge-testbench/internal/image"
 	"github.com/thin-edge/tedge-testbench/internal/rescue"
 	"github.com/thin-edge/tedge-testbench/internal/server"
@@ -27,9 +28,14 @@ import (
 const usage = `Usage:
   testbench build --init FILE [--boot-dir DIR]
       Put the rescue system together.
-  testbench setup --device USER@ADDRESS [--image SOURCE] [options]
+  testbench setup --device USER@ADDRESS [--target NAME] [--image SOURCE] [options]
       Prepare a Raspberry Pi once: change its bootloader settings, write the first image and
-      remember the device for the commands below.
+      add the device to the list of targets.
+  testbench discover [--network NETWORK] [--user USER]
+      Search the network for devices that accept a login over SSH, add them to the list of
+      targets and update the addresses of known ones.
+  testbench targets
+      Show the list of targets.
   testbench flash --image SOURCE [options]
       Write the image to the SD card and wait for the device to boot from it.
   testbench test --image SOURCE --bundle SOURCE [options] [SCENARIO...]
@@ -41,6 +47,8 @@ const usage = `Usage:
   testbench fetch --image SOURCE --bundle SOURCE --variant NAME
       Only download, and print the paths.
 
+flash and test use the device that is set up, or the one in --target NAME.
+
 SOURCE is a local file or one of these, together with --variant:
   OWNER/REPO@release        latest release
   OWNER/REPO@release:TAG    a certain release
@@ -50,6 +58,8 @@ SOURCE is a local file or one of these, together with --variant:
 
 Run "testbench COMMAND --help" for the options.
 `
+
+const targetsFile = "targets.yaml"
 
 func main() {
 	log.SetFlags(log.Ltime)
@@ -74,6 +84,19 @@ func run(ctx context.Context, args []string) error {
 		flags.Parse(args)
 		return rescue.Build(*bootDir, *init)
 	}
+	if command == "targets" || command == "discover" {
+		file := flags.String("targets-file", targetsFile, "file with the list of targets")
+		user, network := "", ""
+		if command == "discover" {
+			flags.StringVar(&user, "user", "root", "user for logging in to the devices")
+			flags.StringVar(&network, "network", "", "network to search, for example 192.168.1.0/24 (default: the networks of this computer)")
+		}
+		flags.Parse(args)
+		if command == "targets" {
+			return showTargets(*file)
+		}
+		return runDiscover(ctx, *file, user, network)
+	}
 	if command != "setup" && command != "flash" && command != "test" && command != "fetch" {
 		return fmt.Errorf("unknown command %q\n\n%s", command, usage)
 	}
@@ -82,9 +105,10 @@ func run(ctx context.Context, args []string) error {
 	flags.StringVar(&l.imageFile, "image", "", "SD card image: a file (.bz2, .gz, .xz, .img, .wic, .sdimg) or a GitHub source")
 	flags.StringVar(&l.variant, "variant", "", "which file to take from GitHub, for example tedge-raspios-arm64-tryboot")
 	flags.StringVar(&l.downloadDir, "download-dir", "build/downloads", "directory for files from GitHub")
-	flags.StringVar(&l.serial, "serial", "", "serial number of the device (default: the one from setup)")
-	flags.StringVar(&l.target, "device", "", "address of the device, or USER@ADDRESS (default: the one from setup, default user: root)")
-	flags.StringVar(&l.deviceFile, "device-file", "device.json", "file in which setup remembers the device")
+	flags.StringVar(&l.serial, "serial", "", "serial number of a device that is not in the list of targets")
+	flags.StringVar(&l.target, "device", "", "address of a device that is not in the list of targets, or USER@ADDRESS (default user: root)")
+	flags.StringVar(&l.name, "target", "", "name of the device in the list of targets (default: the only one that is set up)")
+	flags.StringVar(&l.targetsFile, "targets-file", targetsFile, "file with the list of targets")
 	flags.StringVar(&l.hostIP, "host-ip", "", "address of this computer as set in TFTP_IP (default: found automatically)")
 	flags.StringVar(&l.disk, "disk", "/dev/mmcblk0", "disk to write on the device")
 	flags.StringVar(&l.cacheDir, "cache-dir", "build/images", "directory for unpacked images")
@@ -121,7 +145,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		return l.setup(ctx, imageUser, yes)
 	}
-	if err := l.check(); err != nil {
+	if err := l.check(ctx); err != nil {
 		return err
 	}
 	if command == "flash" {
@@ -166,7 +190,10 @@ func run(ctx context.Context, args []string) error {
 }
 
 type lab struct {
-	variant, downloadDir, deviceFile                           string
+	variant, downloadDir, targetsFile string
+	// name is the one in the list of targets, if the device comes from there.
+	name                                                       string
+	scanner                                                    *discover.Scanner
 	bootDir, imageFile, serial, target, hostIP, disk, cacheDir string
 	httpPort, tftpPort                                         int
 	noReboot, noFlash                                          bool
@@ -218,7 +245,7 @@ func (l *lab) fetch(ctx context.Context, bundle string) error {
 	return nil
 }
 
-func (l *lab) check() error {
+func (l *lab) check(ctx context.Context) error {
 	if !l.noFlash {
 		if l.imageFile == "" {
 			return errors.New("--image is required")
@@ -227,11 +254,10 @@ func (l *lab) check() error {
 			return err
 		}
 	}
-	if err := l.useSaved(); err != nil {
+	if err := l.useTarget(ctx); err != nil {
 		return err
 	}
-	l.device = device.New(l.target)
-	l.target = l.device.Target
+	l.device = l.newDevice()
 	if l.hostIP == "" {
 		ip, err := localAddress(l.target)
 		if err != nil {
@@ -349,9 +375,6 @@ func (l *lab) flashAfter(ctx context.Context, restart func(context.Context) erro
 	state, err := l.device.WaitForBoot(ctx, "", 5*time.Second)
 	if err != nil {
 		return err
-	}
-	if !strings.EqualFold(state.Serial, l.serial) {
-		return fmt.Errorf("%s is another device now (serial %s), give the device under test a fixed address", l.target, state.Serial)
 	}
 	log.Printf("flash: device runs the new system from slot %s", state.Slot)
 	l.forgetFingerprint(ctx)

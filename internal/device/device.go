@@ -22,7 +22,18 @@ type Device struct {
 	Target string
 	// SSH is the command line up to the target. Tests replace it.
 	SSH []string
+	// Expected is the serial number. Without it, State accepts any device.
+	Expected string
+	// Locate searches for the device when it is away for long, and returns the new Target. The
+	// address can change at every restart, for example because a new system asks DHCP with a new id.
+	Locate func(ctx context.Context) (string, error)
+
+	lost, searched time.Time
 }
+
+// patience is how long a device may be away before a search starts, and the pause between two
+// searches. A normal restart is faster.
+const patience = 90 * time.Second
 
 // New returns a device. Without a user in the target, it logs in as root. Its own logins
 // neither check nor store host keys, because flashing gives the device new ones.
@@ -34,6 +45,8 @@ func New(target string) *Device {
 		"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5",
 		"-o", "ServerAliveCountMax=2", "-o", "StrictHostKeyChecking=no",
 		"-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
+		// The address may belong to another computer meanwhile, so it gets nothing of this one.
+		"-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes",
 	}}
 }
 
@@ -85,8 +98,40 @@ elif command -v mender-update >/dev/null || command -v mender >/dev/null; then
 fi
 `
 
-// State reads the current state.
+// State reads the current state. If the device is not at its address any more, it is searched.
 func (d *Device) State(ctx context.Context) (State, error) {
+	state, err := d.state(ctx)
+	other := err == nil && d.Expected != "" && !strings.EqualFold(state.Serial, d.Expected)
+	if err == nil && !other {
+		d.lost = time.Time{}
+		return state, nil
+	}
+	if other {
+		err = fmt.Errorf("%s is another device now (serial %s)", d.Target, state.Serial)
+	}
+	now := time.Now()
+	if d.lost.IsZero() {
+		d.lost = now
+	}
+	if d.Locate == nil || !other && (!unreachable(err) || now.Sub(d.lost) < patience) || now.Sub(d.searched) < patience {
+		return State{}, err
+	}
+	target, searchErr := d.Locate(ctx)
+	d.searched = time.Now()
+	if searchErr != nil || target == d.Target {
+		return State{}, err
+	}
+	d.Target, d.lost = target, time.Time{}
+	return d.state(ctx)
+}
+
+// unreachable tells a failed connection or login from a failed script.
+func unreachable(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 255
+}
+
+func (d *Device) state(ctx context.Context) (State, error) {
 	out, err := d.Run(ctx, stateScript)
 	if err != nil {
 		return State{}, err

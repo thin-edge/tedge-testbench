@@ -100,3 +100,29 @@ func TestLogsInAsRootByDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchesADeviceThatLeftItsAddress(t *testing.T) {
+	states := map[string]string{"old": "exit 255", "other": `printf 'zzz\n1\nA\n'`, "new": `printf 'abc\n1\nA\n'`, "broken": "exit 1"}
+	for name, tc := range map[string]struct {
+		target   string
+		away     time.Duration
+		searches int
+	}{
+		"restarting":            {"old", time.Second, 0},
+		"away for long":         {"old", 2 * patience, 1},
+		"another device there":  {"other", 0, 1},
+		"there, but not usable": {"broken", 2 * patience, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			searches := 0
+			d := &Device{Target: tc.target, Expected: "ABC", lost: time.Now().Add(-tc.away),
+				SSH: []string{"sh", "-c", `case $0 in
+old) ` + states["old"] + `;; other) ` + states["other"] + `;; new) ` + states["new"] + `;; *) ` + states["broken"] + `;; esac`}}
+			d.Locate = func(context.Context) (string, error) { searches++; return "new", nil }
+			state, err := d.State(context.Background())
+			if searches != tc.searches || (err == nil) != (tc.searches > 0) || err == nil && state.Serial != "abc" {
+				t.Errorf("%d searches, state %+v, %v", searches, state, err)
+			}
+		})
+	}
+}

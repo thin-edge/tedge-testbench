@@ -3,72 +3,34 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/thin-edge/tedge-testbench/internal/device"
+	"github.com/thin-edge/tedge-testbench/internal/targets"
 )
-
-// saved is what setup remembers, so that the other commands need no --serial and --device.
-type saved struct {
-	Serial string `json:"serial"`
-	Device string `json:"device"`
-	HostIP string `json:"hostIP"`
-}
-
-func (s saved) write(file string) error {
-	data, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(file, append(data, '\n'), 0o644)
-}
-
-// useSaved fills in what the command line leaves out.
-func (l *lab) useSaved() error {
-	if l.serial != "" && l.target != "" {
-		return nil
-	}
-	data, err := os.ReadFile(l.deviceFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return errors.New("run \"testbench setup\" first, or set --serial and --device")
-	}
-	if err != nil {
-		return err
-	}
-	var s saved
-	if err := json.Unmarshal(data, &s); err != nil {
-		return fmt.Errorf("read %s: %w", l.deviceFile, err)
-	}
-	if l.serial == "" {
-		l.serial = s.Serial
-	}
-	if l.target == "" {
-		l.target = s.Device
-	}
-	if l.hostIP == "" && strings.EqualFold(l.serial, s.Serial) {
-		ip, err := localAddress(l.target)
-		if err != nil {
-			return fmt.Errorf("find the address of this computer: %w", err)
-		}
-		if ip != s.HostIP {
-			return fmt.Errorf("the device looks for this computer at %s, but its address is %s now: run \"testbench setup\" again", s.HostIP, ip)
-		}
-		l.hostIP = ip
-	}
-	return nil
-}
 
 // setup prepares the bootloader of a new device and flashes the first image, if there is one.
 func (l *lab) setup(ctx context.Context, imageUser string, yes bool) error {
+	list, err := targets.Load(l.targetsFile)
+	if err != nil {
+		return err
+	}
 	if l.target == "" {
-		return errors.New("--device is required, for example --device pi@raspberrypi.local")
+		if _, known := list[l.name]; !known {
+			return errors.New("--device is required for a new device, for example --device pi@raspberrypi.local")
+		}
+		l.serial, l.target = list[l.name].Serial, list[l.name].Login()
+		if err := l.checkAddress(ctx); err != nil {
+			return err
+		}
+	}
+	if l.variant == "" {
+		l.variant = list[l.name].Variant
 	}
 	if l.imageFile != "" {
 		if err := l.checkRescue(); err != nil {
@@ -85,6 +47,16 @@ func (l *lab) setup(ctx context.Context, imageUser string, yes bool) error {
 		return fmt.Errorf("%s has serial %s, not %s: nothing was changed", old.Target, info.Serial, l.serial)
 	}
 	l.serial = info.Serial
+	known := list.BySerial(info.Serial)
+	if l.name == "" {
+		l.name = known
+	}
+	if l.name == "" {
+		l.name = list.NewName(info.Model, info.Serial)
+	}
+	if t, ok := list[l.name]; ok && !strings.EqualFold(t.Serial, info.Serial) {
+		return fmt.Errorf("target %s is the device with serial %s, but this one has %s: choose another name with --target", l.name, t.Serial, info.Serial)
+	}
 	if l.hostIP == "" {
 		if l.hostIP, err = localAddress(info.Address); err != nil {
 			return fmt.Errorf("find the address of this computer, or set --host-ip: %w", err)
@@ -109,11 +81,11 @@ func (l *lab) setup(ctx context.Context, imageUser string, yes bool) error {
 		return errors.New("stopped, nothing was changed")
 	}
 
-	s := saved{Serial: info.Serial, Device: imageUser + "@" + info.Address, HostIP: l.hostIP}
+	login := imageUser + "@" + info.Address
 	if l.imageFile == "" {
 		// The system stays, and so does its user.
 		if user, _, ok := strings.Cut(old.Target, "@"); ok {
-			s.Device = user + "@" + info.Address
+			login = user + "@" + info.Address
 		}
 		if changed {
 			if err := l.applySettings(ctx, old, info, settings); err != nil {
@@ -121,8 +93,9 @@ func (l *lab) setup(ctx context.Context, imageUser string, yes bool) error {
 			}
 		}
 	} else {
-		l.device = device.New(s.Device)
-		l.target = l.device.Target
+		l.target = login
+		l.scanner = nil // It may have searched with the old user
+		l.device = l.newDevice()
 		l.oldNames = []string{device.Host(old.Target)}
 		err := l.serve(ctx, func(ctx context.Context) error {
 			return l.flashAfter(ctx, func(ctx context.Context) error {
@@ -134,10 +107,24 @@ func (l *lab) setup(ctx context.Context, imageUser string, yes bool) error {
 			return err
 		}
 	}
-	if err := s.write(l.deviceFile); err != nil {
+	if l.device != nil {
+		login = l.device.Target // It may have moved after the flash
+	}
+	err = targets.Change(l.targetsFile, func(list targets.List) error {
+		t := list[l.name]
+		if known != "" && known != l.name {
+			t = list[known]
+			delete(list, known)
+		}
+		t.Serial, t.Model, t.Host, t.Variant = info.Serial, info.Model, l.hostIP, l.variant
+		t.SetLogin(login)
+		list[l.name] = t
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-	log.Printf("setup: done, saved in %s. \"flash\" and \"test\" need no --serial and --device now", l.deviceFile)
+	log.Printf("setup: done, saved as %s in %s. Use it with --target %[1]s", l.name, l.targetsFile)
 	return nil
 }
 
