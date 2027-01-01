@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -110,6 +111,33 @@ func TestPullsThePlugIfTheSystemHangs(t *testing.T) {
 	if err := m.Stop(ctx); err != nil || m.Running() {
 		t.Errorf("stop: %v", err)
 	}
+}
+
+func TestABusyDeviceIsNotTakenForSwitchedOff(t *testing.T) {
+	m := fake(t)
+	// A socket without a listener refuses connections, like the one of a busy QEMU on macOS.
+	socket, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(socket)
+	if err := syscall.Bind(socket, &syscall.SockaddrUnix{Name: "qmp.sock"}); err != nil {
+		t.Fatal(err)
+	}
+	if m.Running() {
+		t.Error("a socket that nobody listens on counts as running")
+	}
+	time.AfterFunc(300*time.Millisecond, func() {
+		syscall.Listen(socket, 1)
+		if conn, _, err := syscall.Accept(socket); err == nil {
+			syscall.Write(conn, []byte(`{"QMP": {}}`))
+			syscall.Close(conn)
+		}
+	})
+	if !m.Running() {
+		t.Error("a busy device counts as switched off")
+	}
+	os.Remove("qmp.sock")
 }
 
 func TestReportsWhyQEMUDoesNotStart(t *testing.T) {

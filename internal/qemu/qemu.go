@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -232,12 +233,40 @@ func accelerator(arch string) string {
 
 // Running tells if the device is switched on.
 func (m *Machine) Running() bool {
-	conn, err := net.Dial("unix", m.file("qmp.sock"))
+	conn, _, err := m.connect()
 	if err != nil {
-		return false
+		// Only these two mean that nobody listens. If in doubt, the disk must not be replaced.
+		return !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED)
 	}
 	conn.Close()
 	return true
+}
+
+// busy is how long a running QEMU may refuse a connection.
+const busy = 2 * time.Second
+
+// connect opens the control connection. QEMU serves one at a time, and macOS refuses a new one as long as
+// QEMU has not noticed the end of the last one. A crash also leaves a socket that refuses, so this only
+// waits for a moment.
+func (m *Machine) connect() (net.Conn, *json.Decoder, error) {
+	end := time.Now().Add(busy)
+	for {
+		conn, err := net.Dial("unix", m.file("qmp.sock"))
+		if err == nil {
+			conn.SetDeadline(time.Now().Add(10 * time.Second))
+			answers := json.NewDecoder(conn)
+			var greeting any
+			if err := answers.Decode(&greeting); err != nil {
+				conn.Close()
+				return nil, nil, fmt.Errorf("control QEMU: %w", err)
+			}
+			return conn, answers, nil
+		}
+		if errors.Is(err, fs.ErrNotExist) || time.Now().After(end) {
+			return nil, nil, err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // Cut switches the device off at once, like pulling the plug.
@@ -280,17 +309,11 @@ func (m *Machine) waitOff(ctx context.Context) error {
 
 // command uses the control protocol of QEMU, QMP.
 func (m *Machine) command(name string) error {
-	conn, err := net.Dial("unix", m.file("qmp.sock"))
+	conn, answers, err := m.connect()
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(10 * time.Second))
-	answers := json.NewDecoder(conn)
-	var greeting any
-	if err := answers.Decode(&greeting); err != nil {
-		return fmt.Errorf("control QEMU: %w", err)
-	}
 	for _, command := range []string{"qmp_capabilities", name} {
 		if _, err := fmt.Fprintf(conn, `{"execute":%q}`, command); err != nil {
 			return fmt.Errorf("control QEMU: %w", err)
