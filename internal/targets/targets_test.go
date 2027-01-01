@@ -59,15 +59,14 @@ func TestChoosesOnlyDevicesThatAreSetUp(t *testing.T) {
 }
 
 func TestMakesUpNames(t *testing.T) {
-	l := List{"rpi5-abcd": {}}
+	l := List{"raspberry-pi-5-model-b-abcd": {}}
 	for _, tc := range []struct{ model, serial, want string }{
-		{"Raspberry Pi 4 Model B Rev 1.4", "100000001234ABCD", "rpi4-abcd"},
-		{"Raspberry Pi Compute Module 4 Rev 1.0", "12", "cm4-12"},
-		{"Raspberry Pi 5 Model B", "99abcd", "rpi5-99abcd"},
-		{"Raspberry Pi Model B Rev 2", "100e", "rpi1-100e"},
-		{"Raspberry Pi Zero 2 W Rev 1.0", "b412", "rpizero2-b412"},
-		{"Raspberry Pi 400 Rev 1.0", "1", "rpi400-1"},
-		{"StarFive VisionFive 2", "x-0001", "device-0001"},
+		{"Raspberry Pi 4 Model B Rev 1.4", "100000001234ABCD", "raspberry-pi-4-model-b-abcd"},
+		{"Raspberry Pi Model B Rev 2", "100e", "raspberry-pi-model-b-100e"},
+		{"Raspberry Pi Zero 2 W Rev 1.0", "b412", "raspberry-pi-zero-2-w-b412"},
+		{"Raspberry Pi 5 Model B Rev 1.0", "99abcd", "raspberry-pi-5-model-b-99abcd"}, // The short one is taken
+		{"StarFive VisionFive 2 v1.3B", "x-0001", "starfive-visionfive-2-v1-3b-0001"},
+		{"", "12", "device-12"},
 	} {
 		if got := l.NewName(tc.model, tc.serial); got != tc.want {
 			t.Errorf("%s: got %s, want %s", tc.model, got, tc.want)

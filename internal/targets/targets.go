@@ -142,21 +142,17 @@ func (l List) Choose(name string) (string, error) {
 	return "", fmt.Errorf("choose one with --target: %s", strings.Join(ready, ", "))
 }
 
-// Only the first generation has no number in its name.
-var pi = regexp.MustCompile(`^Raspberry Pi (Compute Module )?(\d\w*|Zero 2|Zero|Model)`)
+var (
+	revision = regexp.MustCompile(` Rev [\d.]+$`)
+	notName  = regexp.MustCompile(`[^a-z0-9]+`)
+)
 
-// NewName makes up a name from the model and the end of the serial number.
+// NewName makes up a name from the model and the end of the serial number, for example
+// raspberry-pi-4-model-b-cc9f.
 func (l List) NewName(model, serial string) string {
-	prefix := "device"
-	if m := pi.FindStringSubmatch(model); m != nil {
-		prefix = "rpi"
-		if m[1] != "" {
-			prefix = "cm"
-		}
-		if m[2] == "Model" {
-			m[2] = "1"
-		}
-		prefix += strings.ToLower(strings.ReplaceAll(m[2], " ", ""))
+	prefix := notName.ReplaceAllString(strings.ToLower(revision.ReplaceAllString(model, "")), "-")
+	if prefix = strings.Trim(prefix, "-"); prefix == "" {
+		prefix = "device"
 	}
 	serial = strings.ToLower(serial)
 	name := prefix + "-" + serial[max(0, len(serial)-4):]
