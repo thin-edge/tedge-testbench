@@ -111,14 +111,22 @@ targets:
     address: 192.168.1.20
     host: 192.168.1.10                       # where the bootloader looks for testbench
     variant: tedge-raspios-arm64-tryboot     # default for --variant
+    info:                                    # as discover saw it last
+      memory: 4 GB
+      os: Debian GNU/Linux 13 (trixie)
 ```
 
 You can rename devices and change values in the file. Git ignores it.
 
 ```sh
-bin/testbench discover    # search the network, add new devices, update the addresses of known ones
-bin/testbench targets     # show the list
+bin/testbench discover       # search the network, add new devices, update the addresses of known ones
+bin/testbench targets        # show the list
+bin/testbench targets rpi4   # show everything about one device
 ```
+
+A new device gets its host name. If that is a default such as `raspberrypi`, it is named after its model
+and the end of the serial number, for example `raspberry-pi-4-model-b-ab01`. The name stays when another
+image changes the host name.
 
 `discover` tries an SSH login as root (or `--user`) at **every address** of your network that answers on
 port 22. It uses your SSH keys, never a password, and only reads from the devices. Other computers may

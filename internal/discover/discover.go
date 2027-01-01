@@ -9,11 +9,13 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/thin-edge/tedge-testbench/internal/device"
+	"github.com/thin-edge/tedge-testbench/internal/targets"
 )
 
 // Found is a device that accepted the login.
@@ -21,6 +23,9 @@ type Found struct {
 	Address string
 	Model   string
 	Serial  string
+	// Name is the host name.
+	Name string
+	Info targets.Info
 	// Host is where the bootloader looks for the rescue system, if the device can tell.
 	Host string
 	// wired is the address of the network cable.
@@ -190,15 +195,36 @@ func onePerSerial(all []Found) []Found {
 	return kept
 }
 
-// script only reads. The settings of the bootloader are in memory, which needs no tools. Not every
-// kernel shows them, so the tools of Raspberry Pi OS are asked too. Other boards have neither.
-const script = `cd /proc/device-tree 2>/dev/null && [ -s serial-number ] || {
+// script only reads, and prints lines of KEY=VALUE. The settings of the bootloader are in memory, which
+// needs no tools. Not every kernel shows them, so the tools of Raspberry Pi OS are asked too. Other
+// boards have neither.
+const script = `PATH=$PATH:/usr/sbin:/sbin
+cd /proc/device-tree 2>/dev/null && [ -s serial-number ] || {
     echo "no board with a serial number in its device tree" >&2
     exit 1
 }
-tr -d '\0' <serial-number; echo
-tr -d '\0' <model; echo
-echo "$(ip -4 -o addr show scope global 2>/dev/null | awk '$2 ~ /^(eth|end)/ { sub("/.*", "", $4); print $4; exit }')"
+has() { command -v "$1" >/dev/null; }
+echo "serial=$(tr -d '\0' <serial-number)"
+echo "model=$(tr -d '\0' <model)"
+echo "name=$(cat /proc/sys/kernel/hostname)"
+echo "memory=$(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo)"
+echo "storage=$(cat /sys/block/mmcblk0/size 2>/dev/null)"
+echo "os=$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | tr -d '"')"
+echo "arch=$(uname -m)"
+for i in eth0 end0; do
+    [ ! -e /sys/class/net/$i/address ] || echo "mac=$(cat /sys/class/net/$i/address)"
+done
+echo "wired=$(ip -4 -o addr show scope global 2>/dev/null | awk '$2 ~ /^(eth|end)/ { sub("/.*", "", $4); print $4; exit }')"
+
+if has rugix-ctrl; then echo updater=Rugix
+elif has rauc; then echo updater=RAUC
+elif has mender-update || has mender; then echo updater=Mender
+elif has swupdate; then echo updater=SWUpdate
+fi
+if has tedge; then echo "agent=thin-edge.io $(tedge --version 2>/dev/null </dev/null | awk '{ print $NF; exit }')"
+elif has tiny-edge; then echo "agent=$(tiny-edge --check 2>/dev/null </dev/null | awk '{ print $1, $2; exit }')"
+fi
+
 host() { tr -d '\0\r' | sed -n 's/^TFTP_IP=//p' | tail -n 1; }
 found=
 if [ -s aliases/blconfig ]; then
@@ -209,11 +235,13 @@ if [ -s aliases/blconfig ]; then
 fi
 [ -n "$found" ] || found=$(vcgencmd bootloader_config 2>/dev/null </dev/null | host)
 [ -n "$found" ] || found=$(rpi-eeprom-config 2>/dev/null </dev/null | host)
-echo "$found"
-echo .
+echo "host=$found"
 `
 
-var validSerial = regexp.MustCompile(`^[0-9A-Za-z._-]+$`)
+var (
+	validSerial = regexp.MustCompile(`^[0-9A-Za-z._-]+$`)
+	validName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+)
 
 func login(ctx context.Context, user, address string) (Found, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -227,26 +255,52 @@ func login(ctx context.Context, user, address string) (Found, error) {
 
 // parse does not trust the answer, because any computer in the network can give one.
 func parse(out string) (Found, error) {
-	lines := strings.Split(out, "\n")
-	if len(lines) != 5 {
-		return Found{}, errors.New("unexpected answer")
-	}
-	for i := range lines {
-		lines[i] = strings.TrimSpace(strings.Map(func(r rune) rune {
+	values := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		key, value, _ := strings.Cut(line, "=")
+		value = strings.TrimSpace(strings.Map(func(r rune) rune {
 			if r < ' ' || r > '~' {
 				return -1
 			}
 			return r
-		}, lines[i]))
+		}, value))
+		values[key] = value[:min(len(value), 100)]
 	}
-	f := Found{Serial: lines[0], Model: lines[1], wired: lines[2]}
+	f := Found{Serial: values["serial"], Model: values["model"], wired: values["wired"], Info: targets.Info{
+		Memory: memory(values["memory"]), Storage: storage(values["storage"]), OS: values["os"], Arch: values["arch"],
+		MAC: values["mac"], Updater: values["updater"], Agent: values["agent"],
+	}}
 	if !validSerial.MatchString(f.Serial) {
 		return Found{}, errors.New("the device has no usable serial number")
 	}
-	if host, err := netip.ParseAddr(lines[3]); err == nil {
+	if name, _, _ := strings.Cut(values["name"], "."); validName.MatchString(name) {
+		f.Name = strings.ToLower(name)
+	}
+	if host, err := netip.ParseAddr(values["host"]); err == nil {
 		f.Host = host.String()
 	}
 	return f, nil
+}
+
+// memory rounds up to the size that the board is sold with, because the system reserves a part.
+func memory(kib string) string {
+	n, err := strconv.Atoi(kib)
+	if err != nil || n <= 0 {
+		return ""
+	}
+	if n <= 768<<10 {
+		return fmt.Sprintf("%d MB", (n+(256<<10)-1)/(256<<10)*256)
+	}
+	return fmt.Sprintf("%d GB", (n+(1<<20)-1)/(1<<20))
+}
+
+// storage converts sectors. The sizes on SD cards are decimal.
+func storage(sectors string) string {
+	n, err := strconv.ParseInt(sectors, 10, 64)
+	if err != nil || n <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%.0f GB", float64(n)*512/1e9)
 }
 
 func ownAddresses() ([]netip.Addr, error) {

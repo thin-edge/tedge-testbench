@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/thin-edge/tedge-testbench/internal/targets"
 )
 
 // fake is a network of devices by address. Addresses without a serial number refuse the login.
@@ -96,14 +98,33 @@ func TestSearchesOnlyThePrivateNeighbourhood(t *testing.T) {
 }
 
 func TestReadsTheAnswerOfADevice(t *testing.T) {
-	got, err := parse("100000001234abcd\nRaspberry Pi 4 \x1b[1mModel B\n192.0.2.5\n192.0.2.1\n.")
-	want := Found{Serial: "100000001234abcd", Model: "Raspberry Pi 4 [1mModel B", wired: "192.0.2.5", Host: "192.0.2.1"}
+	got, err := parse(`serial=100000001234abcd
+model=Raspberry Pi 4 ` + "\x1b" + `[1mModel B
+name=RPi4-dca632000001.local
+memory=3882904
+storage=62333952
+os=Poky (Yocto Project)
+wired=192.0.2.5
+host=192.0.2.1`)
+	want := Found{Serial: "100000001234abcd", Model: "Raspberry Pi 4 [1mModel B", Name: "rpi4-dca632000001", wired: "192.0.2.5", Host: "192.0.2.1",
+		Info: targets.Info{Memory: "4 GB", Storage: "32 GB", OS: "Poky (Yocto Project)"}}
 	if err != nil || got != want {
 		t.Errorf("got %+v, %v", got, err)
 	}
-	for _, bad := range []string{"", "\nmodel\n\n\n.", "a b\nmodel\n\n\n."} {
+	for _, bad := range []string{"", "model=x", "serial=a b"} {
 		if _, err := parse(bad); err == nil {
 			t.Errorf("%q was accepted", bad)
+		}
+	}
+	if got, err := parse("serial=1\nname=$(reboot)\nmemory=x\nhost=x"); err != nil || got != (Found{Serial: "1"}) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+func TestShowsTheMemoryThatTheBoardIsSoldWith(t *testing.T) {
+	for kib, want := range map[string]string{"440000": "512 MB", "185000": "256 MB", "930000": "1 GB", "3882904": "4 GB", "16600000": "16 GB"} {
+		if got := memory(kib); got != want {
+			t.Errorf("%s: got %s, want %s", kib, got, want)
 		}
 	}
 }

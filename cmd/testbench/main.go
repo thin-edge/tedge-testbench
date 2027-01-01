@@ -34,8 +34,8 @@ const usage = `Usage:
   testbench discover [--network NETWORK] [--user USER]
       Search the network for devices that accept a login over SSH, add them to the list of
       targets and update the addresses of known ones.
-  testbench targets
-      Show the list of targets.
+  testbench targets [NAME]
+      Show the list of targets, or everything about one.
   testbench flash --image SOURCE [options]
       Write the image to the SD card and wait for the device to boot from it.
   testbench test --image SOURCE --bundle SOURCE [options] [SCENARIO...]
@@ -93,7 +93,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		flags.Parse(args)
 		if command == "targets" {
-			return showTargets(*file)
+			return showTargets(*file, flags.Arg(0))
 		}
 		return runDiscover(ctx, *file, user, network)
 	}

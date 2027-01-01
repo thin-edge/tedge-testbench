@@ -26,6 +26,19 @@ type Target struct {
 	Host string `yaml:"host,omitempty"`
 	// Variant is the default for --variant.
 	Variant string `yaml:"variant,omitempty"`
+	// Info is replaced by every discover.
+	Info Info `yaml:"info,omitempty"`
+}
+
+// Info describes a device as it was seen last. It is only shown to the user.
+type Info struct {
+	Memory  string `yaml:"memory,omitempty"`
+	Storage string `yaml:"storage,omitempty"`
+	OS      string `yaml:"os,omitempty"`
+	Arch    string `yaml:"arch,omitempty"`
+	MAC     string `yaml:"mac,omitempty"`
+	Updater string `yaml:"updater,omitempty"`
+	Agent   string `yaml:"agent,omitempty"`
 }
 
 // Login returns USER@ADDRESS.
@@ -147,10 +160,18 @@ var (
 	notName  = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
-// NewName makes up a name from the model and the end of the serial number, for example
-// raspberry-pi-4-model-b-cc9f.
-func (l List) NewName(model, serial string) string {
-	prefix := notName.ReplaceAllString(strings.ToLower(revision.ReplaceAllString(model, "")), "-")
+// defaultNames say nothing about the device.
+var defaultNames = []string{"", "localhost", "raspberrypi"}
+
+// NewName returns the host name. If that is a default or taken, it makes up a name from the model or
+// host name and the end of the serial number, for example raspberry-pi-4-model-b-cc9f.
+func (l List) NewName(hostname, model, serial string) string {
+	prefix := hostname
+	if slices.Contains(defaultNames, hostname) {
+		prefix = notName.ReplaceAllString(strings.ToLower(ShortModel(model)), "-")
+	} else if _, taken := l[hostname]; !taken {
+		return hostname
+	}
 	if prefix = strings.Trim(prefix, "-"); prefix == "" {
 		prefix = "device"
 	}
@@ -161,3 +182,6 @@ func (l List) NewName(model, serial string) string {
 	}
 	return name
 }
+
+// ShortModel leaves the revision out.
+func ShortModel(model string) string { return revision.ReplaceAllString(model, "") }

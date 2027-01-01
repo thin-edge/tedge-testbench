@@ -170,7 +170,7 @@ func runDiscover(ctx context.Context, file, user, network string) error {
 		return err
 	}
 	fmt.Println()
-	return showTargets(file)
+	return showTargets(file, "")
 }
 
 // reason shortens an error of ssh to its last line.
@@ -183,7 +183,7 @@ func merge(list targets.List, user string, devices []discover.Found) {
 	for _, f := range devices {
 		name := list.BySerial(f.Serial)
 		if name == "" {
-			name = list.NewName(f.Model, f.Serial)
+			name = list.NewName(f.Name, f.Model, f.Serial)
 			log.Printf("discover: %s is new", name)
 		}
 		t := list[name]
@@ -195,6 +195,7 @@ func merge(list targets.List, user string, devices []discover.Found) {
 		if f.Model != "" {
 			t.Model = f.Model
 		}
+		t.Info = f.Info
 		if f.Host != "" {
 			t.Host = f.Host
 		}
@@ -202,7 +203,8 @@ func merge(list targets.List, user string, devices []discover.Found) {
 	}
 }
 
-func showTargets(file string) error {
+// showTargets prints the whole list, or everything about one target.
+func showTargets(file, name string) error {
 	list, err := targets.Load(file)
 	if err != nil {
 		return err
@@ -211,17 +213,43 @@ func showTargets(file string) error {
 		return fmt.Errorf("%s has no targets yet, run \"testbench discover\" or \"testbench setup\"", file)
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tMODEL\tSERIAL\tLOGIN\tSTARTS FROM")
-	for _, name := range list.Names() {
+	if name != "" {
+		if name, err = list.Choose(name); err != nil {
+			return err
+		}
 		t := list[name]
-		host := t.Host
-		if host == "" {
-			host = "not set up"
-			if t.Model != "" && !device.Supported(t.Model) {
-				host = "no support yet"
+		for _, line := range [][2]string{
+			{"Name", name}, {"Model", t.Model}, {"Serial number", t.Serial}, {"Memory", t.Info.Memory},
+			{"Storage", t.Info.Storage}, {"System", t.Info.OS}, {"Architecture", t.Info.Arch},
+			{"Update tool", t.Info.Updater}, {"Agent", t.Info.Agent}, {"MAC address", t.Info.MAC},
+			{"Login", t.Login()}, {"Network start", networkStart(t)}, {"Variant", t.Variant},
+		} {
+			if line[1] != "" {
+				fmt.Fprintf(w, "%s\t%s\n", line[0], line[1])
 			}
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", name, t.Model, t.Serial, t.Login(), host)
+		return w.Flush()
+	}
+	fmt.Fprintln(w, "NAME\tMODEL\tMEMORY\tSTORAGE\tSYSTEM\tUPDATES\tLOGIN\tNETWORK START")
+	for _, name := range list.Names() {
+		t := list[name]
+		cells := []string{name, targets.ShortModel(t.Model), t.Info.Memory, t.Info.Storage, t.Info.OS, t.Info.Updater, t.Login(), networkStart(t)}
+		for i, cell := range cells {
+			if cell == "" {
+				cells[i] = "-"
+			}
+		}
+		fmt.Fprintln(w, strings.Join(cells, "\t"))
 	}
 	return w.Flush()
+}
+
+func networkStart(t targets.Target) string {
+	switch {
+	case t.Host != "":
+		return "from " + t.Host
+	case t.Model != "" && !device.Supported(t.Model):
+		return "no support yet"
+	}
+	return "not set up"
 }

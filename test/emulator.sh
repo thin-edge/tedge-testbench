@@ -109,5 +109,6 @@ cmp -n "$IMAGE_SIZE" "$WORK/image.img" "$WORK/card.img"
 tail -c "+$((IMAGE_SIZE + 1))" "$WORK/card.img" | head -c 16777216 | tr -d '\0' | wc -c | grep -qx ' *0'
 grep -q pi@localhost "$WORK/applied"
 grep -q '^TFTP_IP=10.0.2.2$' "$WORK/applied"
-bin/testbench targets --targets-file "$WORK/targets.yaml" | grep -Eq "^emulated .* $SERIAL +root@127.0.0.1 +10.0.2.2\$"
+bin/testbench targets --targets-file "$WORK/targets.yaml" | grep -Eq '^emulated .* root@127.0.0.1 +from 10.0.2.2$'
+bin/testbench targets --targets-file "$WORK/targets.yaml" emulated | grep -q " $SERIAL\$"
 echo "emulator test passed"
