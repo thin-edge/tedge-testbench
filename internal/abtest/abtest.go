@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/thin-edge/tedge-testbench/internal/device"
@@ -29,12 +30,20 @@ type Test struct {
 	BundleURL string
 	// Poll is the pause between two looks at the device.
 	Poll time.Duration
+	// HoldDownload stops the next download of the bundle halfway and closes the channel at that point.
+	HoldDownload func() (<-chan struct{}, error)
+	// CutPower switches the device off at once and then on again. Only simulated devices have it.
+	CutPower func(context.Context) error
 }
+
+// PowerCut is the scenario that needs Test.CutPower.
+const PowerCut = "power-cut"
 
 // Scenarios are for devices with thin-edge.io, which runs the update as if the cloud asked for it.
 var Scenarios = map[string]func(Test, context.Context) error{
 	"update":   Test.Update,
 	"rollback": Test.Rollback,
+	PowerCut:   Test.PowerCut,
 }
 
 // Update expects a good update to switch the slot and to stay after one more restart.
@@ -48,6 +57,11 @@ func (t Test) Update(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return t.checkSuccess(ctx, before, after, final)
+}
+
+// checkSuccess expects a finished update to have switched the slot, and to stay after one more restart.
+func (t Test) checkSuccess(ctx context.Context, before, after device.State, final device.Update) error {
 	if final.Status != "successful" {
 		t.showLog(ctx, final.ID)
 		return fmt.Errorf("the update ended as %q: %s", final.Status, final.Reason)
@@ -67,6 +81,64 @@ func (t Test) Update(ctx context.Context) error {
 		return fmt.Errorf("the device fell back to slot %s after a restart, the update was not committed", again.Slot)
 	}
 	return nil
+}
+
+// settle is how long the device gets to write what it has downloaded, before the power is cut.
+var settle = 5 * time.Second
+
+// PowerCut expects the device to survive a power cut in the middle of an install: it must start from the
+// old slot, and then end the update. If that ends as failed, the same update must work when it is tried again.
+func (t Test) PowerCut(ctx context.Context) error {
+	if t.CutPower == nil {
+		return errors.New("the power of this device can't be cut")
+	}
+	held, err := t.HoldDownload()
+	if err != nil {
+		return err
+	}
+	before, id, err := t.start(ctx)
+	if err != nil {
+		return err
+	}
+	for waiting := true; waiting; {
+		select {
+		case <-held:
+			waiting = false
+		case <-time.After(t.Poll):
+			if u, err := t.Device.UpdateStatus(ctx, id); err == nil && ended(u) {
+				t.showLog(ctx, id)
+				return fmt.Errorf("the update ended as %q before the power was cut: %s", u.Status, u.Reason)
+			}
+		case <-ctx.Done():
+			return errors.New("the device did not download half of the bundle in time")
+		}
+	}
+	time.Sleep(settle)
+	log.Printf("test: half of the bundle is downloaded, cutting the power")
+	if err := t.CutPower(ctx); err != nil {
+		return err
+	}
+	now, err := t.Device.WaitForBoot(ctx, before.BootID, t.Poll)
+	if err != nil {
+		return err
+	}
+	if now.Slot != before.Slot {
+		return fmt.Errorf("the device started from slot %s, which is only half written", now.Slot)
+	}
+	log.Printf("test: the device is back in slot %s, waiting for the end of the update", now.Slot)
+	after, final, _, err := t.wait(ctx, before, id)
+	if err != nil {
+		return err
+	}
+	if final.Status == "successful" {
+		log.Printf("test: the device finished the update by itself")
+		return t.checkSuccess(ctx, before, after, final)
+	}
+	if after.Slot != before.Slot {
+		return fmt.Errorf("the update failed, but the device runs from slot %s", after.Slot)
+	}
+	log.Printf("test: trying the same update again")
+	return t.Update(ctx)
 }
 
 // noCloud is a cloud address that never exists.
@@ -125,18 +197,35 @@ func (t Test) showLog(ctx context.Context, id string) {
 
 // install runs an update to its end. slots holds every slot that was seen running meanwhile.
 func (t Test) install(ctx context.Context) (before, after device.State, final device.Update, slots map[string]bool, err error) {
+	before, id, err := t.start(ctx)
+	if err != nil {
+		return
+	}
+	after, final, slots, err = t.wait(ctx, before, id)
+	return
+}
+
+// updates makes the ids different, also for two updates in the same second.
+var updates atomic.Int32
+
+// start begins an update and returns its id.
+func (t Test) start(ctx context.Context) (before device.State, id string, err error) {
 	if _, err = t.Device.Run(ctx, startAgent); err != nil {
 		return
 	}
 	if before, err = t.Device.State(ctx); err != nil {
 		return
 	}
-	id := fmt.Sprintf("testbench-%d", time.Now().Unix())
+	id = fmt.Sprintf("testbench-%d-%d", time.Now().Unix(), updates.Add(1))
 	log.Printf("test: starting update %s from slot %s", id, before.Slot)
-	if err = t.Device.StartUpdate(ctx, device.Update{ID: id, Name: "testbench", Version: "1.0.0", URL: t.BundleURL}); err != nil {
-		return
-	}
+	err = t.Device.StartUpdate(ctx, device.Update{ID: id, Name: "testbench", Version: "1.0.0", URL: t.BundleURL})
+	return
+}
 
+func ended(u device.Update) bool { return u.Status == "successful" || u.Status == "failed" }
+
+// wait follows an update to its end.
+func (t Test) wait(ctx context.Context, before device.State, id string) (after device.State, final device.Update, slots map[string]bool, err error) {
 	slots = map[string]bool{before.Slot: true}
 	shown := ""
 	var last error
@@ -153,7 +242,7 @@ func (t Test) install(ctx context.Context) (before, after device.State, final de
 					shown = final.Status
 					log.Printf("test: update is %s", strings.TrimSpace(final.Status+" "+final.Reason))
 				}
-				if final.Status == "successful" || final.Status == "failed" {
+				if ended(final) {
 					after, err = t.Device.State(ctx)
 					return
 				}

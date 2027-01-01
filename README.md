@@ -193,6 +193,11 @@ the result, so don't use it for a final check.
 | --- | --- | --- |
 | `update` | Installs the bundle, then restarts once more | The other slot is active, also after the extra restart |
 | `rollback` | Sets a cloud address that does not exist, then installs the bundle | The new slot was started, its health check failed, and the old slot is active again |
+| `power-cut` | Cuts the power when the device has downloaded half of the bundle, and switches it on again | The device starts from the old slot, and the update works, at the latest when it is sent again |
+
+`power-cut` needs a [simulated device](#simulated-devices) and thin-edge.io, and only runs if you name it. The
+server stops at exactly half of the bundle and waits 5 seconds before the cut, so every run breaks the install
+at the same point.
 
 Images with tiny-edge instead of thin-edge.io work too, and need no connection to Cumulocity.
 `testbench` runs the handler script that `firmware.handler` in `/etc/tiny-edge/tiny-edge.conf` names, for

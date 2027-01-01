@@ -118,3 +118,64 @@ func TestShowsTheDeviceLogOfAFailedUpdate(t *testing.T) {
 		t.Errorf("last command = %q", last)
 	}
 }
+
+func TestPowerCut(t *testing.T) {
+	settle = 0
+	old, done := step{slot: "A", status: "failed"}, step{slot: "B", status: "successful"}
+	for name, tc := range map[string]struct {
+		steps     []step // after the cut
+		afterCut  string
+		wantError string
+		starts    int
+	}{
+		"failed, then works again":  {[]step{old, old, old, done}, "A", "", 2},
+		"finished by the device":    {[]step{{slot: "A", status: "install"}, done}, "A", "", 1},
+		"starts the broken slot":    {nil, "B", "only half written", 1},
+		"can't be updated any more": {[]step{old}, "A", "the reason", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			d := &cutDevice{fakeDevice: fakeDevice{steps: []step{{slot: "A"}}, afterReboot: "B"}, afterCut: tc.afterCut}
+			held := make(chan struct{})
+			close(held)
+			err := Test{Device: d, Poll: time.Millisecond,
+				HoldDownload: func() (<-chan struct{}, error) { return held, nil },
+				CutPower:     func(context.Context) error { d.cut = true; d.steps = tc.steps; return nil },
+			}.PowerCut(ctx)
+			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
+				t.Errorf("err = %v, want %q", err, tc.wantError)
+			}
+			if d.starts != tc.starts {
+				t.Errorf("%d updates were started, want %d", d.starts, tc.starts)
+			}
+		})
+	}
+}
+
+// cutDevice starts from a certain slot after the power cut.
+type cutDevice struct {
+	fakeDevice
+	cut      bool
+	afterCut string
+	starts   int
+}
+
+func (d *cutDevice) StartUpdate(context.Context, device.Update) error { d.starts++; return nil }
+
+func (d *cutDevice) WaitForBoot(ctx context.Context, old string, poll time.Duration) (device.State, error) {
+	if d.cut {
+		d.cut = false
+		return device.State{Serial: "s", BootID: "2", Slot: d.afterCut}, nil
+	}
+	return d.fakeDevice.WaitForBoot(ctx, old, poll)
+}
+
+func TestPowerCutNeedsADownload(t *testing.T) {
+	d := &fakeDevice{steps: []step{{slot: "A", status: "failed"}}}
+	err := Test{Device: d, Poll: time.Millisecond, CutPower: func(context.Context) error { t.Error("power was cut"); return nil },
+		HoldDownload: func() (<-chan struct{}, error) { return make(chan struct{}), nil }}.PowerCut(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "before the power was cut") {
+		t.Errorf("err = %v", err)
+	}
+}

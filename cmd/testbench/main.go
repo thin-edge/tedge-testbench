@@ -46,7 +46,8 @@ const usage = `Usage:
       Write the image to the SD card and wait for the device to boot from it.
   testbench test --image SOURCE --bundle SOURCE [options] [SCENARIO...]
       Flash the image before each scenario, then run it. Scenarios: update, rollback,
-      and for images with tiny-edge also fallback. Default: update and rollback.
+      for images with tiny-edge also fallback, and for simulated devices with thin-edge.io also
+      power-cut. Default: update and rollback.
       With --no-flash, test the system that is on the SD card now. With --cloud, connect the
       device to Cumulocity and send the updates from there. Scenarios: damaged, unreachable
       and update. Default: all three.
@@ -194,6 +195,9 @@ func run(ctx context.Context, args []string) error {
 		if !slices.Contains(known, name) {
 			return fmt.Errorf("unknown scenario %q, use one of: %s", name, strings.Join(known, ", "))
 		}
+	}
+	if slices.Contains(names, abtest.PowerCut) && l.qemu == nil {
+		return fmt.Errorf("%s only works with a simulated device", abtest.PowerCut)
 	}
 	var err error
 	if bundle, err = l.resolve(ctx, bundle, source.Bundle); err != nil {
@@ -492,6 +496,9 @@ func (l *lab) checkDevice(ctx context.Context) error {
 
 func (l *lab) test(ctx context.Context, bundle string, names []string, timeout time.Duration) error {
 	t := abtest.Test{Device: l.device, BundleURL: l.server.ServeBundle(bundle), Poll: 5 * time.Second}
+	if l.qemu != nil {
+		l.addPowerCut(&t, bundle)
+	}
 	run := t.Run
 	if l.cloud.use {
 		cloudRun, cleanUp, err := l.prepareCloud(ctx, t, bundle, names)

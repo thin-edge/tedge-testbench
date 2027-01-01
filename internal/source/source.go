@@ -302,7 +302,11 @@ func extract(archive, dir string, kind Kind) (string, error) {
 	if found == nil {
 		return "", fmt.Errorf("%s has no %s", archive, kind.name)
 	}
-	dest := filepath.Join(dir, filepath.Base(filepath.FromSlash(found.Name)))
+	name := filepath.Base(filepath.FromSlash(found.Name))
+	if strings.Contains(name, "..") {
+		return "", fmt.Errorf("%s has a file with the unsafe name %q", archive, found.Name)
+	}
+	dest := filepath.Join(dir, name)
 	if info, err := os.Stat(dest); err == nil && uint64(info.Size()) == found.UncompressedSize64 {
 		return dest, nil
 	}

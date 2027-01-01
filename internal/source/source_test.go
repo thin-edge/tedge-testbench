@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -161,6 +162,16 @@ func TestExpiredBuildIsNoBuild(t *testing.T) {
 		"/actions/runs/10/artifacts?per_page=100": `{"artifacts":[{"id":1,"name":"x_1.rugixb","expired":true}]}`,
 	})
 	if _, err := fetch(t, g, Ref{Kind: "run", Value: "10"}, Bundle, "x"); err == nil || !strings.Contains(err.Error(), "has no build") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestRefusesAnUnsafeNameInAnArchive(t *testing.T) {
+	archive := filepath.Join(t.TempDir(), "artifact.zip")
+	if err := os.WriteFile(archive, []byte(zipped(t, "dir/..x.rugixb")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := extract(archive, t.TempDir(), Bundle); err == nil || !strings.Contains(err.Error(), "unsafe name") {
 		t.Errorf("err = %v", err)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thin-edge/tedge-testbench/internal/abtest"
 	"github.com/thin-edge/tedge-testbench/internal/device"
 	"github.com/thin-edge/tedge-testbench/internal/discover"
 	"github.com/thin-edge/tedge-testbench/internal/qemu"
@@ -177,4 +178,21 @@ func switchQEMU(ctx context.Context, file, name string, on bool) error {
 // withPort makes ssh use another port than 22.
 func withPort(d *device.Device, port int) {
 	d.SSH = append(d.SSH, "-p", strconv.Itoa(port))
+}
+
+// addPowerCut gives the test control over the power of a simulated device.
+func (l *lab) addPowerCut(t *abtest.Test, bundle string) {
+	t.HoldDownload = func() (<-chan struct{}, error) {
+		info, err := os.Stat(bundle)
+		if err != nil {
+			return nil, err
+		}
+		return l.server.HoldBundles(info.Size() / 2), nil
+	}
+	t.CutPower = func(ctx context.Context) error {
+		if err := l.qemu.Cut(ctx); err != nil {
+			return err
+		}
+		return l.startQEMU(ctx)
+	}
 }

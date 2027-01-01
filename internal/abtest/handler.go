@@ -25,7 +25,11 @@ const maxTrialBoots = 5
 
 // Names lists all scenarios.
 func Names() []string {
-	return slices.Sorted(maps.Keys(handlerScenarios))
+	all := maps.Clone(handlerScenarios)
+	for name := range Scenarios {
+		all[name] = nil
+	}
+	return slices.Sorted(maps.Keys(all))
 }
 
 // findHandler prints nothing for thin-edge.io, else the handler from the settings of tiny-edge.
@@ -58,7 +62,11 @@ func (t Test) Run(ctx context.Context, name string) error {
 		return run(t, ctx)
 	}
 	log.Printf("test: no thin-edge.io on the device, using %s", handler)
-	return handlerScenarios[name](handlerTest{t, handler}, ctx)
+	run := handlerScenarios[name]
+	if run == nil {
+		return fmt.Errorf("scenario %q is only available for images with thin-edge.io", name)
+	}
+	return run(handlerTest{t, handler}, ctx)
 }
 
 type handlerTest struct {

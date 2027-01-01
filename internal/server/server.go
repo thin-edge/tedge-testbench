@@ -42,6 +42,7 @@ type Server struct {
 	finished chan flash.Result
 	bundles  map[string]string // by file name
 	asked    string            // the device asked for the bundle
+	hold     *hold
 }
 
 // New returns a server for the Raspberry Pi with the given serial number.
@@ -180,12 +181,58 @@ func (s *Server) getImage(w http.ResponseWriter, r *http.Request) {
 	serveFile(w, r, raw)
 }
 
+// hold stops a download at a certain point.
+type hold struct {
+	left    int64
+	reached chan struct{}
+}
+
+// HoldBundles lets the device download the given number of bytes, and then nothing more until it closes the
+// connection. The channel is closed at that point. Later downloads are complete again.
+func (s *Server) HoldBundles(bytes int64) <-chan struct{} {
+	h := &hold{left: bytes, reached: make(chan struct{})}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hold = h
+	return h.reached
+}
+
+// heldWriter counts what the device gets, over all requests.
+type heldWriter struct {
+	http.ResponseWriter
+	s    *Server
+	hold *hold
+	r    *http.Request
+}
+
+func (w heldWriter) Write(data []byte) (int, error) {
+	w.s.mu.Lock()
+	part := data[:min(int64(len(data)), w.hold.left)]
+	w.hold.left -= int64(len(part))
+	full := w.hold.left == 0
+	w.s.mu.Unlock()
+	n, err := w.ResponseWriter.Write(part)
+	if err != nil || !full {
+		return n, err
+	}
+	http.NewResponseController(w.ResponseWriter).Flush()
+	w.s.mu.Lock()
+	if w.s.hold == w.hold {
+		w.s.hold = nil
+		close(w.hold.reached)
+	}
+	w.s.mu.Unlock()
+	<-w.r.Context().Done()
+	return n, w.r.Context().Err()
+}
+
 func (s *Server) getBundle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	name := r.PathValue("name")
 	bundle := s.bundles[name]
 	first := s.asked != name
 	s.asked = name
+	held := s.hold
 	s.mu.Unlock()
 	if bundle == "" {
 		http.NotFound(w, r)
@@ -194,6 +241,9 @@ func (s *Server) getBundle(w http.ResponseWriter, r *http.Request) {
 	// RAUC reads a bundle in many small parts.
 	if first {
 		log.Printf("bundle: the device downloads %s", name)
+	}
+	if held != nil {
+		w = heldWriter{w, s, held, r}
 	}
 	serveFile(w, r, bundle)
 }
