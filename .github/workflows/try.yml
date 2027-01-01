@@ -1,0 +1,37 @@
+name: Try tedge-rugix-image PR 95
+on:
+  push:
+    branches: [claude/try-image-pr-95]
+permissions:
+  contents: read
+jobs:
+  no-system:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: tedge-debian-12-efi-amd64, image: "release:20261208.1734" }
+          - { variant: tedge-debian-13-efi-amd64, image: "pr:95" }
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils ovmf
+          sudo chmod 666 /dev/kvm
+          ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+      - run: go build -o bin/testbench ./cmd/testbench
+      - run: |
+          bin/testbench setup --qemu amd64 --target sim --variant ${{ matrix.variant }}
+          bin/testbench test --target sim \
+            --image thin-edge/tedge-rugix-image@${{ matrix.image }} \
+            --bundle thin-edge/tedge-rugix-image@pr:95 no-system
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: failure()
+        run: cat build/qemu/*/console.log
