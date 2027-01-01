@@ -87,7 +87,18 @@ func TestDiscoverKeepsNamesAndSettings(t *testing.T) {
 	if m := list["mine"]; len(list) != 2 || m.Address != "192.0.2.2" || m.Host != "192.0.2.9" || m.Variant != "v" {
 		t.Errorf("list = %+v", list)
 	}
-	if n := list["rpi5-1234"]; n.Address != "192.0.2.3" || n.Host != "192.0.2.9" {
+	if n := list["raspberry-pi-5-model-b-1234"]; n.Address != "192.0.2.3" || n.Host != "192.0.2.9" {
 		t.Errorf("list = %+v", list)
+	}
+}
+
+func TestRemembersThatTheNetworkStartWorks(t *testing.T) {
+	l := testLab(t, "192.0.2.1", "")
+	l.serial, l.hostIP = "ABC", "192.0.2.9"
+	if err := l.rememberHost(); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := targets.Load(l.targetsFile); err != nil || list["rpi4"].Host != "192.0.2.9" {
+		t.Errorf("list = %+v, %v", list, err)
 	}
 }

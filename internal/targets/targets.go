@@ -26,6 +26,19 @@ type Target struct {
 	Host string `yaml:"host,omitempty"`
 	// Variant is the default for --variant.
 	Variant string `yaml:"variant,omitempty"`
+	// Info is replaced by every discover.
+	Info Info `yaml:"info,omitempty"`
+}
+
+// Info describes a device as it was seen last. It is only shown to the user.
+type Info struct {
+	Memory  string `yaml:"memory,omitempty"`
+	Storage string `yaml:"storage,omitempty"`
+	OS      string `yaml:"os,omitempty"`
+	Arch    string `yaml:"arch,omitempty"`
+	MAC     string `yaml:"mac,omitempty"`
+	Updater string `yaml:"updater,omitempty"`
+	Agent   string `yaml:"agent,omitempty"`
 }
 
 // Login returns USER@ADDRESS.
@@ -142,16 +155,42 @@ func (l List) Choose(name string) (string, error) {
 	return "", fmt.Errorf("choose one with --target: %s", strings.Join(ready, ", "))
 }
 
-var pi = regexp.MustCompile(`^Raspberry Pi (?:(Compute Module) )?(\w+)`)
+var (
+	revision = regexp.MustCompile(` Rev [\d.]+$`)
+	notName  = regexp.MustCompile(`[^a-z0-9]+`)
+)
 
-// NewName makes up a name from the model and the end of the serial number.
-func (l List) NewName(model, serial string) string {
-	prefix := "device"
-	if m := pi.FindStringSubmatch(model); m != nil {
-		prefix = "rpi" + strings.ToLower(m[2])
-		if m[1] != "" {
-			prefix = "cm" + strings.ToLower(m[2])
+var (
+	// defaultName matches host names that say nothing about the device. Yocto uses the name of the
+	// build target, such as raspberrypi-armv8.
+	defaultName = regexp.MustCompile(`^(localhost|raspberrypi.*|)$`)
+	// pi finds the short name of a model. Only the first generation has no number in its name.
+	pi      = regexp.MustCompile(`^Raspberry Pi (Compute Module )?(\d\w*|Zero 2|Zero|Model)`)
+	fullMAC = regexp.MustCompile(`^([0-9a-f]{2}:){5}[0-9a-f]{2}$`)
+)
+
+// NewName returns the host name. If that is a default, it makes up the name that the images of
+// thin-edge.io would use, for example rpi4-dca632000001, or else one from the model and the end of
+// the serial number. The latter is also added if another device has the host name.
+func (l List) NewName(hostname, model, mac, serial string) string {
+	prefix := hostname
+	if defaultName.MatchString(hostname) {
+		prefix = notName.ReplaceAllString(strings.ToLower(ShortModel(model)), "-")
+		mac = strings.ToLower(mac)
+		if m := pi.FindStringSubmatch(model); m != nil && fullMAC.MatchString(mac) {
+			hostname = "rpi" + strings.ToLower(strings.ReplaceAll(strings.Replace(m[2], "Model", "1", 1), " ", "")) + "-" + strings.ReplaceAll(mac, ":", "")
+			if m[1] != "" {
+				hostname = "cm" + strings.TrimPrefix(hostname, "rpi")
+			}
+		} else {
+			hostname = ""
 		}
+	}
+	if _, taken := l[hostname]; hostname != "" && !taken {
+		return hostname
+	}
+	if prefix = strings.Trim(prefix, "-"); prefix == "" {
+		prefix = "device"
 	}
 	serial = strings.ToLower(serial)
 	name := prefix + "-" + serial[max(0, len(serial)-4):]
@@ -160,3 +199,6 @@ func (l List) NewName(model, serial string) string {
 	}
 	return name
 }
+
+// ShortModel leaves the revision out.
+func ShortModel(model string) string { return revision.ReplaceAllString(model, "") }
