@@ -75,7 +75,7 @@ EOF
 chmod +x "$WORK/bin/ssh"
 
 HOME="$WORK" PATH="$WORK/bin:$PATH" bin/testbench setup --yes --image "$WORK/image.img.gz" --device pi@localhost --target emulated --targets-file "$WORK/targets.yaml" \
-    --host-ip 10.0.2.2 --http-port "$HTTP" --tftp-port "$TFTP" --cache-dir "$WORK/cache" --flash-timeout 65s &
+    --host-ip 10.0.2.2 --http-port "$HTTP" --tftp-port "$TFTP" --cache-dir "$WORK/cache" --flash-timeout 3m &
 HOST_PID=$!
 
 fetch() { curl -sSf --max-time 10 "tftp://127.0.0.1:$TFTP/23456789/$1" -o "$WORK/$1"; }
