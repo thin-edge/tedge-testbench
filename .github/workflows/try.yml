@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["release:20261231.2330", "pr:95"]
+        image: ["release:20261208.1734"]
         run: [1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 35
