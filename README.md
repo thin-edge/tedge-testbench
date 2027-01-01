@@ -194,7 +194,7 @@ the result, so don't use it for a final check.
 | `update` | Installs the bundle, then restarts once more | The other slot is active, also after the extra restart |
 | `rollback` | Sets a cloud address that does not exist, then installs the bundle | The new slot was started, its health check failed, and the old slot is active again |
 | `power-cut` | Cuts the power when the device has downloaded half of the bundle, and switches it on again | The device starts from the old slot, and the update works, at the latest when it is sent again |
-| `no-kernel` | Erases the boot partition of the new slot after the install, just before the restart | The device goes back to the old slot by itself, the update fails, and a second one works |
+| `no-kernel` | Erases the start of the boot partition of the new slot after the install, just before the restart | The device goes back to the old slot by itself, the update fails, and a second one works |
 | `no-system` | The same with the system partition, so the kernel starts but finds no file system | As above |
 
 The last three need a [simulated device](#simulated-devices) and thin-edge.io, and only run if you name them.

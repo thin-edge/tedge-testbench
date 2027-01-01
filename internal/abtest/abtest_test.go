@@ -201,11 +201,11 @@ func TestBrokenNewSystem(t *testing.T) {
 			ownTime = 20 * time.Millisecond
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			d := &cutDevice{fakeDevice: fakeDevice{cloud: "100\n200", steps: []step{{slot: "A"}}, afterReboot: "B"}, afterCut: "A"}
+			d := &cutDevice{fakeDevice: fakeDevice{cloud: "100\n200000", steps: []step{{slot: "A"}}, afterReboot: "B"}, afterCut: "A"}
 			err := Test{Device: d, Poll: time.Millisecond,
 				CutPower: func(context.Context) error { d.hangs = false; d.cut = true; return nil },
 				WipeAtRestart: func(_ context.Context, offset, length int64) error {
-					if offset != 51200 || length != 102400 {
+					if offset != 51200 || length != 64<<20 {
 						t.Errorf("wiped %d bytes at %d", length, offset)
 					}
 					d.cut, d.hangs, d.steps = true, tc.hangs, tc.steps

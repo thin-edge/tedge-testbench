@@ -36,6 +36,9 @@ fi
 cat /sys/class/block/vda$number/start /sys/class/block/vda$number/size
 `
 
+// wipe is how much of a partition is erased at most. Without its beginning, no file system is found.
+const wipe = 64 << 20
+
 // broken erases a partition of the new slot after the install, just before the device starts from it.
 func (t Test) broken(ctx context.Context, partition string) error {
 	if t.WipeAtRestart == nil || t.CutPower == nil {
@@ -56,7 +59,7 @@ func (t Test) broken(ctx context.Context, partition string) error {
 	wiping, cancel := context.WithCancel(ctx)
 	defer cancel()
 	wiped := make(chan error, 1)
-	go func() { wiped <- t.WipeAtRestart(wiping, start*512, size*512) }()
+	go func() { wiped <- t.WipeAtRestart(wiping, start*512, min(size*512, wipe)) }()
 	if err := t.waitUntil(ctx, id, wiped, "the restart"); err != nil {
 		return err
 	}
