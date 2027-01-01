@@ -33,7 +33,7 @@ var firmwareFiles = map[string]string{
 	"overlays/overlay_map.dtb": "2d4617de880e377a6a63ee1a642ec69b22700ed1b74d0e89bc5e7653b333121a",
 }
 
-const configTxt = `# Written by ab-lab
+const configTxt = `# Written by testbench
 arm_64bit=1
 enable_uart=1
 initramfs rescue.cpio.gz followkernel
@@ -64,7 +64,7 @@ func Build(dir, initProgram string) error {
 // Cmdline is the kernel command line. The kernel gets its address by DHCP before /init starts.
 // The firmware replaces serial0 with the serial port of the model.
 func Cmdline(hostURL string) string {
-	return "console=serial0,115200 console=tty1 ip=dhcp panic=10 ab_lab.host=" + hostURL + "\n"
+	return "console=serial0,115200 console=tty1 ip=dhcp panic=10 testbench.host=" + hostURL + "\n"
 }
 
 func download(path, name, sum string) error {

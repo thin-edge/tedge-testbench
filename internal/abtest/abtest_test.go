@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"pi-ab-lab/internal/device"
+	"github.com/thin-edge/tedge-testbench/internal/device"
 )
 
 type step struct {
@@ -114,7 +114,7 @@ func TestShowsTheDeviceLogOfAFailedUpdate(t *testing.T) {
 	if err := (Test{Device: d, Poll: time.Millisecond}).Update(context.Background()); err == nil {
 		t.Fatal("no error")
 	}
-	if last := d.scripts[len(d.scripts)-1]; !strings.Contains(last, "workflow-firmware_update-ab-lab-") {
+	if last := d.scripts[len(d.scripts)-1]; !strings.Contains(last, "workflow-firmware_update-testbench-") {
 		t.Errorf("last command = %q", last)
 	}
 }

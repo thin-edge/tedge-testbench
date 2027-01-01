@@ -9,7 +9,7 @@ import (
 func TestUsesTheDeviceFromSetup(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "device.json")
 	l := &lab{deviceFile: file}
-	if err := l.useSaved(); err == nil || !strings.Contains(err.Error(), "ab-lab setup") {
+	if err := l.useSaved(); err == nil || !strings.Contains(err.Error(), "testbench setup") {
 		t.Errorf("without a file: err = %v", err)
 	}
 	s := saved{Serial: "abc", Device: "root@127.0.0.1", HostIP: "127.0.0.1"}

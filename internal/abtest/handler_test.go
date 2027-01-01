@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"pi-ab-lab/internal/device"
+	"github.com/thin-edge/tedge-testbench/internal/device"
 )
 
 // slotDevice behaves like a bootloader that counts the starts of an unconfirmed slot.

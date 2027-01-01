@@ -1,4 +1,4 @@
-module pi-ab-lab
+module github.com/thin-edge/tedge-testbench
 
 go 1.24.0
 

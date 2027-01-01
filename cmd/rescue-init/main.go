@@ -19,7 +19,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"pi-ab-lab/internal/flash"
+	"github.com/thin-edge/tedge-testbench/internal/flash"
 )
 
 const (
@@ -53,7 +53,7 @@ func run() error {
 	}
 	dog := startWatchdog()
 
-	host, err := kernelArg("ab_lab.host")
+	host, err := kernelArg("testbench.host")
 	if err != nil {
 		return err
 	}

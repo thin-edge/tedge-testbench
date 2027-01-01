@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"pi-ab-lab/internal/cloud"
-	"pi-ab-lab/internal/device"
+	"github.com/thin-edge/tedge-testbench/internal/cloud"
+	"github.com/thin-edge/tedge-testbench/internal/device"
 )
 
 const tinyEdgeCheck = `tiny-edge 0.11.0 (tedge 1)
@@ -130,7 +130,7 @@ func TestCloudUpdate(t *testing.T) {
 		cloud                      fakeCloud
 		registered, firmware, want string
 	}{
-		"thin-edge.io":       {"thin-edge", "", "1.1.0", good, "ab-lab-abc", "ab-lab", ""},
+		"thin-edge.io":       {"thin-edge", "", "1.1.0", good, "testbench-abc", "testbench", ""},
 		"tiny-edge":          {tinyEdgeCheck, address, "1.1.0", good, "tiny-1", "poky", ""},
 		"already registered": {tinyEdgeCheck, "", "1.1.0", good, "", "poky", ""},
 		"same version":       {tinyEdgeCheck, address, "1.0.0", good, "tiny-1", "", "already runs version 1.0.0"},

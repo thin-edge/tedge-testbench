@@ -22,8 +22,8 @@ import (
 
 	"github.com/pin/tftp/v3"
 
-	"pi-ab-lab/internal/flash"
-	"pi-ab-lab/internal/rescue"
+	"github.com/thin-edge/tedge-testbench/internal/flash"
+	"github.com/thin-edge/tedge-testbench/internal/rescue"
 )
 
 // maxFailures is how often the rescue system may fail before the job is given up.

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"pi-ab-lab/internal/device"
+	"github.com/thin-edge/tedge-testbench/internal/device"
 )
 
 // Device is what the scenarios need from the device under test.
@@ -70,7 +70,7 @@ func (t Test) Update(ctx context.Context) error {
 }
 
 // noCloud is a cloud address that never exists.
-const noCloud = "ab-lab.invalid"
+const noCloud = "testbench.invalid"
 
 // Rollback expects an update to be undone when the device can't reach its cloud afterwards. The
 // cloud address does not exist, so the health check in the new slot fails.
@@ -131,9 +131,9 @@ func (t Test) install(ctx context.Context) (before, after device.State, final de
 	if before, err = t.Device.State(ctx); err != nil {
 		return
 	}
-	id := fmt.Sprintf("ab-lab-%d", time.Now().Unix())
+	id := fmt.Sprintf("testbench-%d", time.Now().Unix())
 	log.Printf("test: starting update %s from slot %s", id, before.Slot)
-	if err = t.Device.StartUpdate(ctx, device.Update{ID: id, Name: "ab-lab", Version: "1.0.0", URL: t.BundleURL}); err != nil {
+	if err = t.Device.StartUpdate(ctx, device.Update{ID: id, Name: "testbench", Version: "1.0.0", URL: t.BundleURL}); err != nil {
 		return
 	}
 

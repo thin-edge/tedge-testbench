@@ -74,7 +74,7 @@ esac
 EOF
 chmod +x "$WORK/bin/ssh"
 
-HOME="$WORK" PATH="$WORK/bin:$PATH" bin/ab-lab setup --yes --image "$WORK/image.img.gz" --device pi@localhost --device-file "$WORK/device.json" \
+HOME="$WORK" PATH="$WORK/bin:$PATH" bin/testbench setup --yes --image "$WORK/image.img.gz" --device pi@localhost --device-file "$WORK/device.json" \
     --host-ip 10.0.2.2 --http-port "$HTTP" --tftp-port "$TFTP" --cache-dir "$WORK/cache" --flash-timeout 65s &
 HOST_PID=$!
 
@@ -97,7 +97,7 @@ qemu-system-aarch64 -M raspi3b -display none -serial stdio \
     </dev/null >"$CACHE/console.log" 2>&1 &
 PI_PID=$!
 
-wait "$HOST_PID" || { echo "ab-lab failed, see $CACHE/console.log" >&2; exit 1; }
+wait "$HOST_PID" || { echo "testbench failed, see $CACHE/console.log" >&2; exit 1; }
 kill "$PI_PID"
 wait "$PI_PID" || true
 if curl -s --max-time 2 "tftp://127.0.0.1:$TFTP/config.txt" >/dev/null; then

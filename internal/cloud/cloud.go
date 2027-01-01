@@ -150,7 +150,7 @@ func (c *Client) Register(ctx context.Context, id, password string) error {
 		}
 	}
 	csv := "ID\tAUTH_TYPE\tENROLLMENT_OTP\tNAME\tTYPE\tIDTYPE\tcom_cumulocity_model_Agent.active\n" +
-		id + "\tCERTIFICATES\t" + password + "\t" + id + "\tab-lab\tc8y_Serial\ttrue\n"
+		id + "\tCERTIFICATES\t" + password + "\t" + id + "\ttestbench\tc8y_Serial\ttrue\n"
 	var result struct {
 		Failed int `json:"numberOfFailed"`
 		List   []struct {
@@ -252,8 +252,8 @@ type Firmware struct {
 	URL     string `json:"url"`
 }
 
-// description marks the operations of ab-lab.
-const description = "ab-lab: firmware update test"
+// description marks the operations of testbench.
+const description = "testbench: firmware update test"
 
 // Update asks a device to install a firmware.
 func (c *Client) Update(ctx context.Context, deviceID string, f Firmware) (Operation, error) {

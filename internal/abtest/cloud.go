@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"pi-ab-lab/internal/cloud"
-	"pi-ab-lab/internal/device"
+	"github.com/thin-edge/tedge-testbench/internal/cloud"
+	"github.com/thin-edge/tedge-testbench/internal/device"
 )
 
 // Cloud is what the test needs from Cumulocity.
@@ -335,7 +335,7 @@ else echo "the image has neither thin-edge.io nor tiny-edge" >&2; exit 1; fi`)
 }
 
 func (t Test) connectThinEdge(ctx context.Context, c Cloud, serial string) (agent, error) {
-	a := agent{name: "thin-edge.io", id: "ab-lab-" + serial, firmware: "ab-lab", restarts: 1,
+	a := agent{name: "thin-edge.io", id: "testbench-" + serial, firmware: "testbench", restarts: 1,
 		logs: `tail -n 80 "$(tedge config get logs.path)/agent/workflow-firmware_update-c8y-mapper-%s.log"`}
 	// Fails if the device is not connected, or to another tenant
 	id, err := t.Device.Run(ctx, fmt.Sprintf(`set -e

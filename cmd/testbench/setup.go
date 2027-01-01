@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"pi-ab-lab/internal/device"
+	"github.com/thin-edge/tedge-testbench/internal/device"
 )
 
 // saved is what setup remembers, so that the other commands need no --serial and --device.
@@ -37,7 +37,7 @@ func (l *lab) useSaved() error {
 	}
 	data, err := os.ReadFile(l.deviceFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return errors.New("run \"ab-lab setup\" first, or set --serial and --device")
+		return errors.New("run \"testbench setup\" first, or set --serial and --device")
 	}
 	if err != nil {
 		return err
@@ -58,7 +58,7 @@ func (l *lab) useSaved() error {
 			return fmt.Errorf("find the address of this computer: %w", err)
 		}
 		if ip != s.HostIP {
-			return fmt.Errorf("the device looks for this computer at %s, but its address is %s now: run \"ab-lab setup\" again", s.HostIP, ip)
+			return fmt.Errorf("the device looks for this computer at %s, but its address is %s now: run \"testbench setup\" again", s.HostIP, ip)
 		}
 		l.hostIP = ip
 	}

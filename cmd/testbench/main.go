@@ -1,4 +1,4 @@
-// Command ab-lab flashes a Raspberry Pi 4 or 5 over the network and tests A/B updates on it.
+// Command testbench flashes a Raspberry Pi 4 or 5 over the network and tests A/B updates on it.
 package main
 
 import (
@@ -15,30 +15,30 @@ import (
 	"strings"
 	"time"
 
-	"pi-ab-lab/internal/abtest"
-	"pi-ab-lab/internal/cloud"
-	"pi-ab-lab/internal/device"
-	"pi-ab-lab/internal/image"
-	"pi-ab-lab/internal/rescue"
-	"pi-ab-lab/internal/server"
-	"pi-ab-lab/internal/source"
+	"github.com/thin-edge/tedge-testbench/internal/abtest"
+	"github.com/thin-edge/tedge-testbench/internal/cloud"
+	"github.com/thin-edge/tedge-testbench/internal/device"
+	"github.com/thin-edge/tedge-testbench/internal/image"
+	"github.com/thin-edge/tedge-testbench/internal/rescue"
+	"github.com/thin-edge/tedge-testbench/internal/server"
+	"github.com/thin-edge/tedge-testbench/internal/source"
 )
 
 const usage = `Usage:
-  ab-lab build --init FILE [--boot-dir DIR]
+  testbench build --init FILE [--boot-dir DIR]
       Put the rescue system together.
-  ab-lab setup --device USER@ADDRESS [--image SOURCE] [options]
+  testbench setup --device USER@ADDRESS [--image SOURCE] [options]
       Prepare a Raspberry Pi once: change its bootloader settings, write the first image and
       remember the device for the commands below.
-  ab-lab flash --image SOURCE [options]
+  testbench flash --image SOURCE [options]
       Write the image to the SD card and wait for the device to boot from it.
-  ab-lab test --image SOURCE --bundle SOURCE [options] [SCENARIO...]
+  testbench test --image SOURCE --bundle SOURCE [options] [SCENARIO...]
       Flash the image before each scenario, then run it. Scenarios: update, rollback,
       and for images with tiny-edge also fallback. Default: update and rollback.
       With --no-flash, test the system that is on the SD card now. With --cloud, connect the
       device to Cumulocity and send the updates from there. Scenarios: damaged, unreachable
       and update. Default: all three.
-  ab-lab fetch --image SOURCE --bundle SOURCE --variant NAME
+  testbench fetch --image SOURCE --bundle SOURCE --variant NAME
       Only download, and print the paths.
 
 SOURCE is a local file or one of these, together with --variant:
@@ -48,7 +48,7 @@ SOURCE is a local file or one of these, together with --variant:
   OWNER/REPO@branch:NAME    newest build of a branch
   OWNER/REPO@run:ID         a certain workflow run
 
-Run "ab-lab COMMAND --help" for the options.
+Run "testbench COMMAND --help" for the options.
 `
 
 func main() {
@@ -368,7 +368,7 @@ func (l *lab) prepareCloud(ctx context.Context, t abtest.Test, bundle string, na
 		}
 	}
 	if ct.Version == "" {
-		ct.Version = "ab-lab-" + time.Now().Format("20060102.150405")
+		ct.Version = "testbench-" + time.Now().Format("20060102.150405")
 	}
 	var undo []func()
 	cleanUp = func() {

@@ -14,7 +14,7 @@ import (
 
 	"github.com/pin/tftp/v3"
 
-	"pi-ab-lab/internal/flash"
+	"github.com/thin-edge/tedge-testbench/internal/flash"
 )
 
 const serial = "abcdef0123456789"
@@ -113,7 +113,7 @@ func TestBootFilesOnlyWhileArmed(t *testing.T) {
 			t.Errorf("%s = %q, %v", name, got, err)
 		}
 	}
-	if got, err := f.bootFile(t, "23456789/cmdline.txt"); err != nil || !strings.Contains(got, "ab_lab.host="+f.http) {
+	if got, err := f.bootFile(t, "23456789/cmdline.txt"); err != nil || !strings.Contains(got, "testbench.host="+f.http) {
 		t.Errorf("cmdline.txt = %q, %v", got, err)
 	}
 	notFound("99999999/config.txt")

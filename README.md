@@ -1,9 +1,10 @@
-# pi-ab-lab
+# tedge-testbench
 
-Tests A/B updates on a real Raspberry Pi 4 or 5, without a power relay and without touching the SD card.
+Prepares devices for tests and runs tests on them. The first use is testing A/B updates on a real
+Raspberry Pi 4 or 5, without a power relay and without touching the SD card.
 
 One command flashes a clean image over the network, installs an update bundle through thin-edge.io
-and checks that the device ends up in the right slot.
+or tiny-edge and checks that the device ends up in the right slot.
 It works with the RAUC, Mender and Rugix images of
 [meta-tedge](https://github.com/thin-edge/meta-tedge) and
 [tedge-rugix-image](https://github.com/thin-edge/tedge-rugix-image).
@@ -11,19 +12,20 @@ It works with the RAUC, Mender and Rugix images of
 > **Status:** flashing works on a real Raspberry Pi and in an emulator.
 > `update` passed on a Raspberry Pi 4 with the Rugix image. `setup` and `rollback` have only run in tests
 > without a real Raspberry Pi. See [What to check first](#what-to-check-first).
+> Other boards and simulated devices are planned.
 
 ## How it works
 
 1. The bootloader of the Pi always tries the network first, then the SD card.
-2. `ab-lab` runs a TFTP server. Normally it answers "file not found", so the Pi goes on to the SD card.
-3. To flash, `ab-lab` offers a rescue system and restarts the Pi over SSH.
+2. The program `testbench` runs a TFTP server. Normally it answers "file not found", so the Pi goes on to the SD card.
+3. To flash, `testbench` offers a rescue system and restarts the Pi over SSH.
 4. The rescue system runs from memory. It compares the SD card with the image, writes only the parts
-   that differ, reads them back and reports to `ab-lab`.
-5. `ab-lab` withdraws the rescue system before the Pi restarts, so the Pi starts the fresh image.
+   that differ, reads them back and reports to `testbench`.
+5. `testbench` withdraws the rescue system before the Pi restarts, so the Pi starts the fresh image.
 
 The rescue system is the Raspberry Pi kernel and one static program ([cmd/rescue-init](cmd/rescue-init/main.go)).
 There is no dnsmasq: your router keeps doing DHCP, and the bootloader setting `TFTP_IP` tells the Pi
-where to find `ab-lab`.
+where to find `testbench`.
 
 ## Set up the computer
 
@@ -38,7 +40,7 @@ The bootloader only uses port 69. On macOS this works as a normal user, but allo
 connections if the firewall asks. On Linux, run this after every build:
 
 ```sh
-sudo setcap cap_net_bind_service=+ep bin/ab-lab
+sudo setcap cap_net_bind_service=+ep bin/testbench
 ```
 
 To download pull request and branch builds, log in with `gh auth login` or set `GH_TOKEN`.
@@ -50,7 +52,7 @@ Give the computer and the Pi fixed addresses in your router. Start the Pi with R
 connected by cable and with SSH turned on, then run:
 
 ```sh
-bin/ab-lab setup --device pi@raspberrypi.local \
+bin/testbench setup --device pi@raspberrypi.local \
     --variant tedge-raspios-arm64-tryboot \
     --image thin-edge/tedge-rugix-image@release
 ```
@@ -68,8 +70,8 @@ SSH may ask for the password of the Pi twice. The user needs `sudo` without a pa
 - If the address of your computer changes, run `setup` again.
 - `--image-user NAME` sets the user for the new image, if it is not root.
 
-`ab-lab` logs in to the image under test without a password prompt. Every flash gives
-the Pi a new SSH fingerprint, so `ab-lab` ignores it. It also removes the old one from your
+`testbench` logs in to the image under test without a password prompt. Every flash gives
+the Pi a new SSH fingerprint, so `testbench` ignores it. It also removes the old one from your
 `known_hosts` file, for the addresses of the Pi, its host name and `HOSTNAME.local`. That way you can
 log in by hand without a warning. The previous file is kept as `known_hosts.old`.
 
@@ -84,12 +86,12 @@ Run `sudo -E rpi-eeprom-config --edit` on the Pi, set these values and restart:
 
 ```ini
 BOOT_ORDER=0xf12
-# The address of the computer that runs ab-lab
+# The address of the computer that runs testbench
 TFTP_IP=192.168.1.10
 BOOT_WATCHDOG_TIMEOUT=120
 ```
 
-Then run `ab-lab setup` without `--image` to check and save them, or give `--serial` and `--device`
+Then run `testbench setup` without `--image` to check and save them, or give `--serial` and `--device`
 to every command.
 
 </details>
@@ -97,7 +99,7 @@ to every command.
 ## Run the tests
 
 ```sh
-bin/ab-lab test \
+bin/testbench test \
     --variant tedge-raspios-arm64-tryboot \
     --image thin-edge/tedge-rugix-image@release \
     --bundle thin-edge/tedge-rugix-image@pr:45
@@ -116,7 +118,7 @@ the result, so don't use it for a final check.
 | `rollback` | Sets a cloud address that does not exist, then installs the bundle | The new slot was started, its health check failed, and the old slot is active again |
 
 Images with tiny-edge instead of thin-edge.io work too, and need no connection to Cumulocity.
-`ab-lab` runs the handler script that `firmware.handler` in `/etc/tiny-edge/tiny-edge.conf` names, for
+`testbench` runs the handler script that `firmware.handler` in `/etc/tiny-edge/tiny-edge.conf` names, for
 example `firmware-rauc`, with the steps that tiny-edge would use:
 
 | Scenario | What happens | Passes if |
@@ -135,7 +137,7 @@ With thin-edge.io, `rollback` takes at least 5 to 10 minutes, because the images
 With `--cloud`, the update takes the same way as in production, for images with thin-edge.io and with
 tiny-edge. This tests the agents too:
 
-1. `ab-lab` uploads the bundle to your tenant.
+1. `testbench` uploads the bundle to your tenant.
 2. It registers the device and connects it.
 3. It creates a firmware operation and waits until the agent reports the end of it.
 4. It checks the active slot and what Cumulocity shows, and that the slot stays after a restart.
@@ -146,15 +148,15 @@ tiny-edge. This tests the agents too:
 | `unreachable` | The new slot looks for Cumulocity at an address that does not exist. | The new slot runs, the device goes back to the old slot by itself, and the operation fails. |
 | `update` | Nothing. | The new slot stays and Cumulocity shows the new version. |
 
-All three use the same image and bundle, and nothing depends on timing. For `unreachable`, `ab-lab`
+All three use the same image and bundle, and nothing depends on timing. For `unreachable`, `testbench`
 changes the address before the update. The running agent reads it only when it starts, so the change
-takes effect in the new slot. Once the device is back in the old slot, `ab-lab` sets the right address
+takes effect in the new slot. Once the device is back in the old slot, `testbench` sets the right address
 again, and the agent can report the failure.
 
 ```sh
 set-session        # go-c8y-cli, or set C8Y_HOST, C8Y_USER and C8Y_PASSWORD
-bin/ab-lab test --cloud --image FILE --bundle FILE          # all three
-bin/ab-lab test --cloud --image FILE --bundle FILE update   # only one
+bin/testbench test --cloud --image FILE --bundle FILE          # all three
+bin/testbench test --cloud --image FILE --bundle FILE update   # only one
 ```
 
 `unreachable` takes the longest, because the agents wait for a while before they give up: tiny-edge
@@ -162,13 +164,13 @@ bin/ab-lab test --cloud --image FILE --bundle FILE update   # only one
 
 - The tenant needs the Cumulocity certificate authority, and your user the rights to register devices,
   create operations and upload files.
-- The device stays in your tenant, thin-edge.io as `ab-lab-SERIAL` and tiny-edge under its own id. The
+- The device stays in your tenant, thin-edge.io as `testbench-SERIAL` and tiny-edge under its own id. The
   uploaded bundle is deleted at the end.
 - Firmware operations that an interrupted test left open are set to failed first. Other operations are
   not touched.
 - `--no-upload` saves the upload: the device gets the address of your computer instead.
 - tiny-edge refuses the version that it already runs, so image and bundle need different versions.
-  `ab-lab` reads the version from RAUC bundles. For others, set `--bundle-version`.
+  `testbench` reads the version from RAUC bundles. For others, set `--bundle-version`.
 - `damaged` also passes if updates never work on the device, so look at it together with
   `update`.
 - None of these scenarios has run on a tenant or a real device yet.
@@ -202,13 +204,13 @@ bin/ab-lab test --cloud --image FILE --bundle FILE update   # only one
 - A pull request build is somebody else's code running as root in your network. Look at the
   change before you test a pull request from a fork.
 
-`bin/ab-lab fetch` only downloads and prints the paths.
+`bin/testbench fetch` only downloads and prints the paths.
 
 ## When the Pi hangs
 
-- **The Pi restarts by itself:** nothing to do. It asks `ab-lab` first at every start, so the next
+- **The Pi restarts by itself:** nothing to do. It asks `testbench` first at every start, so the next
   flash works even if the SD card is broken.
-- **The Pi is on but doesn't answer:** run `ab-lab flash --no-reboot ...` and unplug the Pi for a moment.
+- **The Pi is on but doesn't answer:** run `testbench flash --no-reboot ...` and unplug the Pi for a moment.
 
 The first case needs a hardware watchdog in the image. The Raspberry Pi OS images of
 tedge-rugix-image turn it on (`RuntimeWatchdogSec=1m`). The meta-tedge images don't, so there a
@@ -216,9 +218,9 @@ hanging update needs a hand on the plug.
 
 ## Safety
 
-- `ab-lab` compares the serial number over SSH before it restarts a device, and the rescue system
+- `testbench` compares the serial number over SSH before it restarts a device, and the rescue system
   gets a job only for that serial number.
-- The image and bundle are served without a password while `ab-lab` runs. Use a network you trust.
+- The image and bundle are served without a password while `testbench` runs. Use a network you trust.
 
 ## What to check first
 
@@ -229,7 +231,7 @@ These points have not been checked yet:
 2. **Rugix updates still switch slots on a Raspberry Pi 5.** On a Raspberry Pi 4 they do. Rugix starts
    the new slot with a one-time flag (tryboot), and trying the network first must not use up that flag.
    If it does, `update` fails with "Partition swap did not occur". Then set `BOOT_ORDER=0xf21`
-   (SD card first), and ab-lab has to request the network start for one restart with
+   (SD card first), and testbench has to request the network start for one restart with
    `vcmailbox 0x0003808b 4 4 0xf12`, which it can't do yet.
 3. **The RAUC and Mender images start on a Raspberry Pi 5.** They use U-Boot, and the
    documentation of meta-tedge only names the Raspberry Pi 3 and 4.
@@ -242,3 +244,7 @@ Start with the Rugix image.
 just test            # unit tests
 just test-emulator   # flashes an emulated SD card, about a minute, Linux with QEMU only
 ```
+
+## License
+
+[Apache 2.0](LICENSE)

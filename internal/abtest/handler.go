@@ -7,7 +7,7 @@ import (
 	"maps"
 	"slices"
 
-	"pi-ab-lab/internal/device"
+	"github.com/thin-edge/tedge-testbench/internal/device"
 )
 
 // handlerScenarios are for devices without thin-edge.io that have a firmware handler of tiny-edge:
@@ -69,8 +69,8 @@ type handlerTest struct {
 // step runs one step. What the handler prints is part of the error.
 func (t handlerTest) step(ctx context.Context, name string) error {
 	log.Printf("test: handler step %s", name)
-	script := fmt.Sprintf(`export TINY_EDGE_HANDLER_API=1 TINY_EDGE_FIRMWARE_NAME=ab-lab
-export TINY_EDGE_OLD_VERSION=ab-lab-old TINY_EDGE_NEW_VERSION=ab-lab-new
+	script := fmt.Sprintf(`export TINY_EDGE_HANDLER_API=1 TINY_EDGE_FIRMWARE_NAME=testbench
+export TINY_EDGE_OLD_VERSION=testbench-old TINY_EDGE_NEW_VERSION=testbench-new
 [ %[1]s != install ] || export TINY_EDGE_IMAGE=%[2]s
 %[3]s %[1]s </dev/null >&2
 `, name, device.Quote(t.BundleURL), device.Quote(t.handler))

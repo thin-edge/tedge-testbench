@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"pi-ab-lab/internal/flash"
+	"github.com/thin-edge/tedge-testbench/internal/flash"
 )
 
 func gz(t *testing.T, data []byte) []byte {

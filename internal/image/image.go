@@ -17,7 +17,7 @@ import (
 
 	"github.com/ulikunitz/xz"
 
-	"pi-ab-lab/internal/flash"
+	"github.com/thin-edge/tedge-testbench/internal/flash"
 )
 
 const chunkSize = 1 << 20
