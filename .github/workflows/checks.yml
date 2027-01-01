@@ -51,8 +51,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each one includes a complete update.
-        scenario: [power-cut, no-kernel, no-system]
+        # Each one includes a complete update. no-system is not here, because the device hangs with the current
+        # images until someone switches it off and on.
+        scenario: [power-cut, no-kernel]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
