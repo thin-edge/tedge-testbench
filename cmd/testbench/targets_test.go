@@ -91,3 +91,14 @@ func TestDiscoverKeepsNamesAndSettings(t *testing.T) {
 		t.Errorf("list = %+v", list)
 	}
 }
+
+func TestRemembersThatTheNetworkStartWorks(t *testing.T) {
+	l := testLab(t, "192.0.2.1", "")
+	l.serial, l.hostIP = "ABC", "192.0.2.9"
+	if err := l.rememberHost(); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := targets.Load(l.targetsFile); err != nil || list["rpi4"].Host != "192.0.2.9" {
+		t.Errorf("list = %+v, %v", list, err)
+	}
+}

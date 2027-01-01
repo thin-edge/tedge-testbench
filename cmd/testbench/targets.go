@@ -121,6 +121,19 @@ func (l *lab) locate(ctx context.Context) (string, error) {
 	return "", fmt.Errorf("no device with serial %s accepts a login as %s in %s", l.serial, l.scanner.User, describe(l.scanner.Networks))
 }
 
+// rememberHost notes that the network start works with this computer. Not every system can show the
+// settings of the bootloader, so discover may not know.
+func (l *lab) rememberHost() error {
+	return targets.Change(l.targetsFile, func(list targets.List) error {
+		if name := list.BySerial(l.serial); name != "" {
+			t := list[name]
+			t.Host = l.hostIP
+			list[name] = t
+		}
+		return nil
+	})
+}
+
 // newDevice returns the device under test, which is followed if its address changes.
 func (l *lab) newDevice() *device.Device {
 	d := device.New(l.target)
@@ -183,7 +196,7 @@ func merge(list targets.List, user string, devices []discover.Found) {
 	for _, f := range devices {
 		name := list.BySerial(f.Serial)
 		if name == "" {
-			name = list.NewName(f.Name, f.Model, f.Serial)
+			name = list.NewName(f.Name, f.Model, f.Info.MAC, f.Serial)
 			log.Printf("discover: %s is new", name)
 		}
 		t := list[name]

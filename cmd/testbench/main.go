@@ -367,6 +367,9 @@ func (l *lab) flashAfter(ctx context.Context, restart func(context.Context) erro
 		if r.Error != "" {
 			return errors.New("flash: " + r.Error)
 		}
+		if err := l.rememberHost(); err != nil {
+			log.Printf("flash: can't save that the network start works: %v", err)
+		}
 	case <-ctx.Done():
 		return fmt.Errorf("flash: the rescue system did not finish: %w", ctx.Err())
 	}

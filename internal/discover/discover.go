@@ -53,7 +53,7 @@ func New(user string, networks ...netip.Prefix) (*Scanner, error) {
 		}
 	}
 	s := &Scanner{Networks: networks, User: user, Answers: answers}
-	s.Login = func(ctx context.Context, address string) (Found, error) { return login(ctx, s.User, address) }
+	s.Login = func(ctx context.Context, address string) (Found, error) { return Login(ctx, s.User, address) }
 	return s, nil
 }
 
@@ -211,7 +211,7 @@ echo "memory=$(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo)"
 echo "storage=$(cat /sys/block/mmcblk0/size 2>/dev/null)"
 echo "os=$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | tr -d '"')"
 echo "arch=$(uname -m)"
-for i in eth0 end0; do
+for i in wlan0 end0 eth0; do
     [ ! -e /sys/class/net/$i/address ] || echo "mac=$(cat /sys/class/net/$i/address)"
 done
 echo "wired=$(ip -4 -o addr show scope global 2>/dev/null | awk '$2 ~ /^(eth|end)/ { sub("/.*", "", $4); print $4; exit }')"
@@ -243,7 +243,8 @@ var (
 	validName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
 )
 
-func login(ctx context.Context, user, address string) (Found, error) {
+// Login reads what a device tells about itself.
+func Login(ctx context.Context, user, address string) (Found, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	out, err := device.New(user+"@"+address).Run(ctx, script)

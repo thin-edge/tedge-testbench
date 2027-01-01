@@ -125,7 +125,7 @@ bin/testbench targets rpi4   # show everything about one device
 ```
 
 A new device gets its host name. If that is a default such as `raspberrypi`, it is named after its model
-and the end of the serial number, for example `raspberry-pi-4-model-b-ab01`. The name stays when another
+and MAC address, for example `rpi4-dca632000001`. The name stays when another
 image changes the host name.
 
 `discover` tries an SSH login as root (or `--user`) at **every address** of your network that answers on
@@ -133,6 +133,9 @@ port 22. It uses your SSH keys, never a password, and only reads from the device
 log the failed login. Use it only in a network where that is fine, or limit it with `--network
 192.168.1.20/32`. It needs devices with a serial number in the device tree, like most Arm boards. Run
 `setup --target NAME` before you flash a new device, otherwise it does not start from the network.
+
+**Network start:** some systems can't show the settings of the bootloader, so the list may say "not set up"
+for a device that is. This corrects itself after the first successful flash.
 
 **Changed addresses:** the serial number identifies a device. If it does not answer at the saved address,
 or another device answers there, `testbench` searches the network the same way and saves the new address.

@@ -160,16 +160,33 @@ var (
 	notName  = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
-// defaultNames say nothing about the device.
-var defaultNames = []string{"", "localhost", "raspberrypi"}
+var (
+	// defaultName matches host names that say nothing about the device. Yocto uses the name of the
+	// build target, such as raspberrypi-armv8.
+	defaultName = regexp.MustCompile(`^(localhost|raspberrypi.*|)$`)
+	// pi finds the short name of a model. Only the first generation has no number in its name.
+	pi      = regexp.MustCompile(`^Raspberry Pi (Compute Module )?(\d\w*|Zero 2|Zero|Model)`)
+	fullMAC = regexp.MustCompile(`^([0-9a-f]{2}:){5}[0-9a-f]{2}$`)
+)
 
-// NewName returns the host name. If that is a default or taken, it makes up a name from the model or
-// host name and the end of the serial number, for example raspberry-pi-4-model-b-cc9f.
-func (l List) NewName(hostname, model, serial string) string {
+// NewName returns the host name. If that is a default, it makes up the name that the images of
+// thin-edge.io would use, for example rpi4-dca632000001, or else one from the model and the end of
+// the serial number. The latter is also added if another device has the host name.
+func (l List) NewName(hostname, model, mac, serial string) string {
 	prefix := hostname
-	if slices.Contains(defaultNames, hostname) {
+	if defaultName.MatchString(hostname) {
 		prefix = notName.ReplaceAllString(strings.ToLower(ShortModel(model)), "-")
-	} else if _, taken := l[hostname]; !taken {
+		mac = strings.ToLower(mac)
+		if m := pi.FindStringSubmatch(model); m != nil && fullMAC.MatchString(mac) {
+			hostname = "rpi" + strings.ToLower(strings.ReplaceAll(strings.Replace(m[2], "Model", "1", 1), " ", "")) + "-" + strings.ReplaceAll(mac, ":", "")
+			if m[1] != "" {
+				hostname = "cm" + strings.TrimPrefix(hostname, "rpi")
+			}
+		} else {
+			hostname = ""
+		}
+	}
+	if _, taken := l[hostname]; hostname != "" && !taken {
 		return hostname
 	}
 	if prefix = strings.Trim(prefix, "-"); prefix == "" {

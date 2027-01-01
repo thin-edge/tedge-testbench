@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thin-edge/tedge-testbench/internal/device"
+	"github.com/thin-edge/tedge-testbench/internal/discover"
 	"github.com/thin-edge/tedge-testbench/internal/targets"
 )
 
@@ -107,16 +108,16 @@ func (l *lab) setup(ctx context.Context, imageUser string, yes bool) error {
 	if l.device != nil {
 		login = l.device.Target // It may have moved after the flash
 	}
-	hostname := ""
-	if l.name == "" {
-		// Read after the flash, because the new system has another name
-		if hostname, err = device.New(login).Hostname(ctx); err != nil {
-			log.Printf("setup: can't read the host name: %v", err)
-		}
+	// Read after the flash, because the new system has another name. Without a flash, the login may
+	// need a password, and then the details stay empty.
+	user, address, _ := strings.Cut(login, "@")
+	found, err := discover.Login(ctx, user, address)
+	if err != nil {
+		log.Printf("setup: can't read the details of the device: %v", err)
 	}
 	err = targets.Change(l.targetsFile, func(list targets.List) error {
 		if l.name == "" {
-			l.name = list.NewName(hostname, info.Model, info.Serial)
+			l.name = list.NewName(found.Name, info.Model, found.Info.MAC, info.Serial)
 		}
 		t := list[l.name]
 		if known != "" && known != l.name {
@@ -124,6 +125,7 @@ func (l *lab) setup(ctx context.Context, imageUser string, yes bool) error {
 			delete(list, known)
 		}
 		t.Serial, t.Model, t.Host, t.Variant = info.Serial, info.Model, l.hostIP, l.variant
+		t.Info = found.Info
 		t.SetLogin(login)
 		list[l.name] = t
 		return nil

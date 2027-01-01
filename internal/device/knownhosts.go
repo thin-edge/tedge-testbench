@@ -19,16 +19,6 @@ ip -4 -o addr show scope global | awk '$2 ~ /^(eth|end|wlan)/ { sub("/.*", "", $
 // The names come from the device and end up on a command line.
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
 
-// Hostname returns the host name without a domain, or an empty text if it is unusable.
-func (d *Device) Hostname(ctx context.Context) (string, error) {
-	out, err := d.Run(ctx, "cat /proc/sys/kernel/hostname")
-	name, _, _ := strings.Cut(out, ".")
-	if !validName.MatchString(name) {
-		name = ""
-	}
-	return strings.ToLower(name), err
-}
-
 // Names lists what a user may type to reach the device.
 func (d *Device) Names(ctx context.Context) ([]string, error) {
 	out, err := d.Run(ctx, namesScript)
