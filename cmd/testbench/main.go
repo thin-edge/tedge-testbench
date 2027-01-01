@@ -47,7 +47,7 @@ const usage = `Usage:
   testbench test --image SOURCE --bundle SOURCE [options] [SCENARIO...]
       Flash the image before each scenario, then run it. Scenarios: update, rollback,
       for images with tiny-edge also fallback, and for simulated devices with thin-edge.io also
-      power-cut. Default: update and rollback.
+      power-cut, no-kernel and no-system. Default: update and rollback.
       With --no-flash, test the system that is on the SD card now. With --cloud, connect the
       device to Cumulocity and send the updates from there. Scenarios: damaged, unreachable
       and update. Default: all three.
@@ -196,8 +196,10 @@ func run(ctx context.Context, args []string) error {
 			return fmt.Errorf("unknown scenario %q, use one of: %s", name, strings.Join(known, ", "))
 		}
 	}
-	if slices.Contains(names, abtest.PowerCut) && l.qemu == nil {
-		return fmt.Errorf("%s only works with a simulated device", abtest.PowerCut)
+	for _, name := range []string{abtest.PowerCut, abtest.NoKernel, abtest.NoSystem} {
+		if slices.Contains(names, name) && l.qemu == nil {
+			return fmt.Errorf("%s only works with a simulated device", name)
+		}
 	}
 	var err error
 	if bundle, err = l.resolve(ctx, bundle, source.Bundle); err != nil {
@@ -497,7 +499,7 @@ func (l *lab) checkDevice(ctx context.Context) error {
 func (l *lab) test(ctx context.Context, bundle string, names []string, timeout time.Duration) error {
 	t := abtest.Test{Device: l.device, BundleURL: l.server.ServeBundle(bundle), Poll: 5 * time.Second}
 	if l.qemu != nil {
-		l.addPowerCut(&t, bundle)
+		l.addFaults(&t, bundle)
 	}
 	run := t.Run
 	if l.cloud.use {

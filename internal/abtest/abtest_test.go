@@ -137,10 +137,10 @@ func TestPowerCut(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			d := &cutDevice{fakeDevice: fakeDevice{steps: []step{{slot: "A"}}, afterReboot: "B"}, afterCut: tc.afterCut}
-			held := make(chan struct{})
+			held := make(chan error)
 			close(held)
 			err := Test{Device: d, Poll: time.Millisecond,
-				HoldDownload: func() (<-chan struct{}, error) { return held, nil },
+				HoldDownload: func() (<-chan error, error) { return held, nil },
 				CutPower:     func(context.Context) error { d.cut = true; d.steps = tc.steps; return nil },
 			}.PowerCut(ctx)
 			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
@@ -157,6 +157,7 @@ func TestPowerCut(t *testing.T) {
 type cutDevice struct {
 	fakeDevice
 	cut      bool
+	hangs    bool
 	afterCut string
 	starts   int
 }
@@ -164,6 +165,10 @@ type cutDevice struct {
 func (d *cutDevice) StartUpdate(context.Context, device.Update) error { d.starts++; return nil }
 
 func (d *cutDevice) WaitForBoot(ctx context.Context, old string, poll time.Duration) (device.State, error) {
+	if d.hangs {
+		<-ctx.Done()
+		return device.State{}, ctx.Err()
+	}
 	if d.cut {
 		d.cut = false
 		return device.State{Serial: "s", BootID: "2", Slot: d.afterCut}, nil
@@ -174,8 +179,42 @@ func (d *cutDevice) WaitForBoot(ctx context.Context, old string, poll time.Durat
 func TestPowerCutNeedsADownload(t *testing.T) {
 	d := &fakeDevice{steps: []step{{slot: "A", status: "failed"}}}
 	err := Test{Device: d, Poll: time.Millisecond, CutPower: func(context.Context) error { t.Error("power was cut"); return nil },
-		HoldDownload: func() (<-chan struct{}, error) { return make(chan struct{}), nil }}.PowerCut(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "before the power was cut") {
+		HoldDownload: func() (<-chan error, error) { return make(chan error), nil }}.PowerCut(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "before half of the download") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestBrokenNewSystem(t *testing.T) {
+	old, done := step{slot: "A", status: "failed"}, step{slot: "B", status: "successful"}
+	for name, tc := range map[string]struct {
+		steps     []step // after the restart
+		hangs     bool
+		wantError string
+	}{
+		"goes back by itself":      {[]step{old, old, old, done}, false, ""},
+		"hangs":                    {[]step{old}, true, "hung in the new slot"},
+		"success in the old slot":  {[]step{{slot: "A", status: "successful"}}, false, "should have failed"},
+		"no second update is done": {[]step{old}, false, "the reason"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ownTime = 20 * time.Millisecond
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			d := &cutDevice{fakeDevice: fakeDevice{cloud: "100\n200000", steps: []step{{slot: "A"}}, afterReboot: "B"}, afterCut: "A"}
+			err := Test{Device: d, Poll: time.Millisecond,
+				CutPower: func(context.Context) error { d.hangs = false; d.cut = true; return nil },
+				WipeAtRestart: func(_ context.Context, offset, length int64) error {
+					if offset != 51200 || length != 64<<20 {
+						t.Errorf("wiped %d bytes at %d", length, offset)
+					}
+					d.cut, d.hangs, d.steps = true, tc.hangs, tc.steps
+					return nil
+				},
+			}.NoKernel(ctx)
+			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
+				t.Errorf("err = %v, want %q", err, tc.wantError)
+			}
+		})
 	}
 }

@@ -106,12 +106,7 @@ func (l *lab) startQEMU(ctx context.Context) error {
 		l.device = l.newDevice()
 	}
 	if !l.qemu.Running() {
-		keys, err := publicKeys(ctx)
-		if err != nil {
-			return err
-		}
-		log.Printf("qemu: starting %s, its console goes to %s", l.name, l.qemu.Console())
-		if err := l.qemu.Start(ctx, keys); err != nil {
+		if err := l.switchOn(ctx); err != nil {
 			return err
 		}
 	}
@@ -121,6 +116,15 @@ func (l *lab) startQEMU(ctx context.Context) error {
 	}
 	log.Printf("qemu: %s runs from slot %s, log in with: %s", l.name, state.Slot, l.login())
 	return nil
+}
+
+func (l *lab) switchOn(ctx context.Context) error {
+	keys, err := publicKeys(ctx)
+	if err != nil {
+		return err
+	}
+	log.Printf("qemu: starting %s, its console goes to %s", l.name, l.qemu.Console())
+	return l.qemu.Start(ctx, keys)
 }
 
 func (l *lab) login() string {
@@ -180,9 +184,9 @@ func withPort(d *device.Device, port int) {
 	d.SSH = append(d.SSH, "-p", strconv.Itoa(port))
 }
 
-// addPowerCut gives the test control over the power of a simulated device.
-func (l *lab) addPowerCut(t *abtest.Test, bundle string) {
-	t.HoldDownload = func() (<-chan struct{}, error) {
+// addFaults lets the test control the power and the disk of a simulated device.
+func (l *lab) addFaults(t *abtest.Test, bundle string) {
+	t.HoldDownload = func() (<-chan error, error) {
 		info, err := os.Stat(bundle)
 		if err != nil {
 			return nil, err
@@ -194,5 +198,14 @@ func (l *lab) addPowerCut(t *abtest.Test, bundle string) {
 			return err
 		}
 		return l.startQEMU(ctx)
+	}
+	t.WipeAtRestart = func(ctx context.Context, offset, length int64) error {
+		if err := l.qemu.StopAtRestart(ctx); err != nil {
+			return err
+		}
+		if err := l.qemu.Wipe(ctx, offset, length); err != nil {
+			return err
+		}
+		return l.switchOn(ctx)
 	}
 }

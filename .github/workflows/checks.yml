@@ -48,6 +48,12 @@ jobs:
         run: cat build/emulator/console.log
 
   simulated-device:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each one includes a complete update. no-system is not here, because the device hangs with the current
+        # images until someone switches it off and on.
+        scenario: [power-cut, no-kernel]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -62,13 +68,12 @@ jobs:
           sudo chmod 666 /dev/kvm
           ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
       - run: go build -o bin/testbench ./cmd/testbench
-      # Includes a complete update after the power cut
-      - name: Cut the power during an update of a simulated device
+      - name: Run ${{ matrix.scenario }} on a simulated device
         run: |
           bin/testbench setup --qemu amd64 --target sim --variant tedge-debian-12-efi-amd64
           bin/testbench test --target sim \
             --image thin-edge/tedge-rugix-image@release:20261104.2250 \
-            --bundle thin-edge/tedge-rugix-image@release:20261208.1734 power-cut
+            --bundle thin-edge/tedge-rugix-image@release:20261208.1734 ${{ matrix.scenario }}
           bin/testbench targets sim
           bin/testbench stop sim
         env:

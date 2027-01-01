@@ -194,10 +194,19 @@ the result, so don't use it for a final check.
 | `update` | Installs the bundle, then restarts once more | The other slot is active, also after the extra restart |
 | `rollback` | Sets a cloud address that does not exist, then installs the bundle | The new slot was started, its health check failed, and the old slot is active again |
 | `power-cut` | Cuts the power when the device has downloaded half of the bundle, and switches it on again | The device starts from the old slot, and the update works, at the latest when it is sent again |
+| `no-kernel` | Erases the start of the boot partition of the new slot after the install, just before the restart | The device goes back to the old slot by itself, the update fails, and a second one works |
+| `no-system` | The same with the system partition, so the kernel starts but finds no file system | As above |
 
-`power-cut` needs a [simulated device](#simulated-devices) and thin-edge.io, and only runs if you name it. The
-server stops at exactly half of the bundle and waits 5 seconds before the cut, so every run breaks the install
-at the same point.
+The last three need a [simulated device](#simulated-devices) and thin-edge.io, and only run if you name them.
+None of them depends on timing:
+
+- `power-cut`: the server stops at exactly half of the bundle and waits 5 seconds before the cut.
+- `no-kernel` and `no-system`: QEMU switches the device off when it restarts. `testbench` changes the disk while
+  the device is off. This only works with Rugix images that start with GRUB.
+- If the device does not come back within 5 minutes, `testbench` switches it off and on. The scenario fails
+  then, even if the device comes back, because in the field someone would have to do the same.
+- `no-system` fails with the Debian images of tedge-rugix-image up to release 20261208.1734. Without a root file
+  system, they wait in a shell of the initramfs. The kernel option `panic=10` makes them restart instead.
 
 Images with tiny-edge instead of thin-edge.io work too, and need no connection to Cumulocity.
 `testbench` runs the handler script that `firmware.handler` in `/etc/tiny-edge/tiny-edge.conf` names, for
